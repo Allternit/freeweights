@@ -178,6 +178,24 @@ function main() {
   }
   if (bad.length) { console.error('device-recommended.src.json invalid:\n  ' + bad.join('\n  ')); process.exit(1); }
 
+  // ---- stream_quants: colibri disk-streaming builds, hand-kept in device-stream.src.json -----------------
+  // A sibling key of quants (never inside it: shipped clients decode quants.engine as a strict enum).
+  const sq = readJSON(join(ROOT, 'catalog', 'overlay', 'device-stream.src.json')).entries || {};
+  const badS = [], REQ = ['name', 'format', 'engine', 'size', 'ram_est', 'tier', 'colibri_model'];
+  for (const [id, list] of Object.entries(sq)) {
+    if (!out[id]) { badS.push(`${id} has no device entry`); continue; }
+    const names = new Set();
+    for (const q of list) {
+      for (const k of REQ) if (q[k] === undefined) badS.push(`${id}: ${q.name} missing ${k}`);
+      if (q.engine !== 'colibri' || !['colibri', 'gguf'].includes(q.format) || !['chat', 'background'].includes(q.tier)) badS.push(`${id}: ${q.name} bad engine/format/tier`);
+      if (!Number.isInteger(q.size) || !Number.isInteger(q.ram_est)) badS.push(`${id}: ${q.name} size/ram_est must be integers`);
+      if (names.has(q.name)) badS.push(`${id}: duplicate name ${q.name}`);
+      names.add(q.name);
+    }
+    out[id].stream_quants = list;
+  }
+  if (badS.length) { console.error('device-stream.src.json invalid:\n  ' + badS.join('\n  ')); process.exit(1); }
+
   const meta = { generated_at: newest, source: 'scripts/build_device_overlay.mjs', ram_est: 'omitted (no config in manifests)' };
   writeFileSync(join(ROOT, 'catalog', 'overlay', 'device.json'), JSON.stringify({ _meta: meta, _recommended: rec, ...out }, null, 0) + '\n');
   writeFileSync(join(ROOT, 'catalog', 'overlay', 'device-siblings.json'), JSON.stringify({ _meta: meta, ...Object.fromEntries(Object.entries(siblings).sort()) }) + '\n');
