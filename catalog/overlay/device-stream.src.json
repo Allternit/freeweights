@@ -1,0 +1,120 @@
+{
+ "_comment": "Hand-kept. Only colibri model ids confirmed in handoffs/allternit-os-2026-11-27/FINDINGS-colibri-spike.md item 10. size = disk_gb x 1e9, ram_est = ram_min x 1e9 (estimate). Repo only where the findings give it. Key = Freeweights model id (must exist in device.json).",
+ "entries": {
+  "Qwen/Qwen3.6-35B-A3B": [
+   {
+    "name": "i4-gs64",
+    "format": "colibri",
+    "engine": "colibri",
+    "size": 23100000000,
+    "ram_est": 10000000000,
+    "tier": "chat",
+    "colibri_model": "qwen36-35b",
+    "repo": "Kreuzzelg/qwen36-35b-a3b-colibri-i4-gs64",
+    "note": "ram_est is colibri's ram_min catalog estimate, not measured."
+   }
+  ],
+  "Qwen/Qwen3-Coder-30B-A3B-Instruct": [
+   {
+    "name": "qwen3-coder-30b",
+    "format": "colibri",
+    "engine": "colibri",
+    "size": 19400000000,
+    "ram_est": 8000000000,
+    "tier": "chat",
+    "colibri_model": "qwen3-coder-30b",
+    "note": "ram_est is colibri's ram_min catalog estimate, not measured. format is inferred (findings do not state the container)."
+   }
+  ],
+  "deepseek-ai/DeepSeek-V4-Flash": [
+   {
+    "name": "reap-i4",
+    "format": "colibri",
+    "engine": "colibri",
+    "size": 84700000000,
+    "ram_est": 16000000000,
+    "tier": "background",
+    "colibri_model": "deepseek-v4-flash-reap",
+    "note": "ram_est is colibri's ram_min catalog estimate, not measured. REAP-pruned build. format is inferred (findings do not state the container)."
+   },
+   {
+    "name": "deepseek-v4-flash",
+    "format": "colibri",
+    "engine": "colibri",
+    "size": 166900000000,
+    "ram_est": 16000000000,
+    "tier": "background",
+    "colibri_model": "deepseek-v4-flash",
+    "note": "ram_est is colibri's ram_min catalog estimate, not measured. format is inferred (findings do not state the container)."
+   }
+  ],
+  "Qwen/Qwen3.8-Flash-Next": [
+   {
+    "name": "qwen38-flash-next",
+    "format": "colibri",
+    "engine": "colibri",
+    "size": 185600000000,
+    "ram_est": 24000000000,
+    "tier": "background",
+    "colibri_model": "qwen38-flash-next",
+    "note": "ram_est is colibri's ram_min catalog estimate, not measured. FP8. format is inferred (findings do not state the container)."
+   },
+   {
+    "name": "iq2xs",
+    "format": "gguf",
+    "engine": "colibri",
+    "size": 80000000000,
+    "ram_est": 16000000000,
+    "tier": "background",
+    "colibri_model": "qwen38-flash-next-iq2xs",
+    "note": "ram_est is colibri's ram_min catalog estimate, not measured."
+   },
+   {
+    "name": "iq3",
+    "format": "gguf",
+    "engine": "colibri",
+    "size": 87800000000,
+    "ram_est": 16000000000,
+    "tier": "background",
+    "colibri_model": "qwen38-flash-next-iq3",
+    "note": "ram_est is colibri's ram_min catalog estimate, not measured."
+   }
+  ],
+  "zai-org/GLM-5.2": [
+   {
+    "name": "glm-5.2",
+    "format": "colibri",
+    "engine": "colibri",
+    "size": 429300000000,
+    "ram_est": 16000000000,
+    "tier": "background",
+    "colibri_model": "glm-5.2",
+    "note": "ram_est is colibri's ram_min catalog estimate, not measured. format is inferred (findings do not state the container)."
+   }
+  ],
+  "zai-org/GLM-5.3": [
+   {
+    "name": "glm-5.3",
+    "format": "colibri",
+    "engine": "colibri",
+    "size": 419300000000,
+    "ram_est": 16000000000,
+    "tier": "background",
+    "colibri_model": "glm-5.3",
+    "note": "ram_est is colibri's ram_min catalog estimate, not measured. format is inferred (findings do not state the container)."
+   }
+  ],
+  "thinkingmachines/Inkling": [
+   {
+    "name": "inkling",
+    "format": "colibri",
+    "engine": "colibri",
+    "size": 514100000000,
+    "ram_est": 120000000000,
+    "tier": "background",
+    "colibri_model": "inkling",
+    "note": "ram_est is colibri's ram_min catalog estimate, not measured. format is inferred (findings do not state the container)."
+   }
+  ]
+ }
+}
