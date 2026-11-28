@@ -34,8 +34,9 @@ const [gid, gmf] = Object.entries(FILES).find(([k, v]) => k !== id && JSON.parse
 const gman = JSON.parse(readFileSync(gmf.file, 'utf8'));
 const GONE_PAGE = `${gman.section}/${gid}/index.html`;
 
-const DEVICE = { id, quants: [{ name: 'Q4_K_M', format: 'gguf', engine: 'llama.cpp', files: ['m-Q4_K_M.gguf'], size: 2707513696, best_for: ['laptop'] }], device_formats: ['gguf'], generated_at: '2026-11-15T00:00:00Z' };
-const DEVICE_INDEX = { generated_at: DEVICE.generated_at, models: { [id]: [['llama.cpp', 'Q4_K_M', 2707513696, null, 2]] }, recommended: { phone: [], laptop: [id], workstation: [], browser: [] } };
+const SQ = [{ name: 'Q4_K_M-stream', format: 'colibri', engine: 'colibri', size: 9000000000, ram_est: 3000000000, tier: 'chat', colibri_model: 'x' }];
+const DEVICE = { id, stream_quants: SQ, quants: [{ name: 'Q4_K_M', format: 'gguf', engine: 'llama.cpp', files: ['m-Q4_K_M.gguf'], size: 2707513696, best_for: ['laptop'] }], device_formats: ['gguf'], generated_at: '2026-11-15T00:00:00Z' };
+const DEVICE_INDEX = { generated_at: DEVICE.generated_at, models: { [id]: [['llama.cpp', 'Q4_K_M', 2707513696, null, 2]], 'other/plain': [['llama.cpp', 'Q4_K_M', 1, null, 2]] }, stream_quants: { [id]: SQ }, recommended: { phone: [], laptop: [id], workstation: [], browser: [] } };
 
 before(async () => {
   const wr = (...a) => execFileSync('npx', ['wrangler', ...a, '--persist-to', persist], { cwd: here, stdio: 'pipe' });
@@ -393,6 +394,7 @@ test('device: per-model overlay with manifest links; unknown id is 404 no_device
   assert.deepEqual(b.device_formats, ['gguf']);
   assert.equal(b.manifest.url, `https://freeweights.allternit.com/manifests/${id}.json`);
   assert.equal(b.manifest.signed, true);
+  assert.deepEqual(b.stream_quants, SQ);
   assert.equal(r.headers.get('access-control-allow-origin'), '*');
   const none = await get('/api/models/nobody/nothing/device');
   assert.equal(none.status, 404);
@@ -404,7 +406,11 @@ test('device: index serves with an ETag and answers 304 to If-None-Match', async
   assert.equal(r.status, 200);
   const etag = r.headers.get('etag');
   assert.ok(etag);
-  assert.deepEqual((await r.json()).models[id][0].slice(0, 2), ['llama.cpp', 'Q4_K_M']);
+  const ix = await r.json();
+  assert.deepEqual(ix.models[id][0].slice(0, 2), ['llama.cpp', 'Q4_K_M']);
+  assert.deepEqual(ix.stream_quants[id], SQ);
+  assert.equal(ix.stream_quants['other/plain'], undefined);
+  assert.ok(ix.recommended && ix.generated_at);
   const again = await get('/api/device/index', { headers: { 'if-none-match': etag } });
   assert.equal(again.status, 304);
 });
