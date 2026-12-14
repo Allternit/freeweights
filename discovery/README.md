@@ -12,7 +12,7 @@ One trigger means up to 1,440 scheduled executions a day. Each tick reads one st
 
 ## Preview and rollout
 
-Review the dedicated database, the free plan, available cron slots and the Worker name before creating anything. Keep the Mac reader running until verification. Use the authorized account and a local Wrangler installation with metrics disabled. From this directory after approval:
+Review the dedicated database, the free plan, available cron slots and the Worker name before creating anything. Use the authorized account and a local Wrangler installation with metrics disabled. From this directory after approval:
 
 ```sh
 export WRANGLER_SEND_METRICS=false
@@ -23,7 +23,7 @@ wrangler d1 execute freeweights-discovery --config wrangler.local.toml --remote 
 wrangler deploy --config wrangler.local.toml --no-bundle
 ```
 
-Verify that no public route was created. Check two distinct successful ticks and replay the journal before unloading the Mac poller. The cron schedule may take time to propagate.
+Verify that no public route was created. Check two distinct successful ticks and replay the journal on the release runner. The cron schedule may take time to propagate.
 
 ```sh
 wrangler d1 execute freeweights-discovery --config wrangler.local.toml --remote --command "SELECT version,last_tick,json_extract(progress,'$.lastSuccess') AS success,json_extract(progress,'$.lastError') AS error FROM discovery_state"
@@ -32,13 +32,13 @@ wrangler d1 execute freeweights-discovery --config wrangler.local.toml --remote 
 
 ## Release review
 
-From the repository root use the same private state directory on each review. The cloud journal can be consumed from any approved machine with the correct Cloudflare access and state. The example uses the Mac reader's existing review directory. Stop its timer only after cloud verification.
+Cloudflare is the only scheduler. For manual release review, use an authorized release runner with Cloudflare access. From the repository root, reuse the same private state directory for each review.
 
 ```sh
-state="$HOME/Library/Application Support/Freeweights/daily"
+state="${PRIVATE_RELEASE_DIR:?Set a private release directory}/daily"
 python3.11 scripts/daily_catalog.py --cloud-journal "$(command -v wrangler)" --state-dir "$state" --pages 500 --details 220
 ```
 
-This command reads D1 pages in sequence, reuses the existing private backlog and requests pinned metadata for policy and weight-hash checks. It skips Hugging Face listing requests. Read REVIEW.md and status.json. Continue until journal_seq reaches the cloud version. Review at least weekly during catch-up. At maximum throughput the ring covers a little over eight days. If a gap is reported, recover the missing dates with the direct reader before advancing to the earliest retained page. Never silently reset a cursor.
+This command reads D1 pages in sequence, reuses the existing private backlog and requests pinned metadata for policy and weight-hash checks. It skips Hugging Face listing requests. Read REVIEW.md and status.json. Continue until journal_seq reaches the cloud version. Review at least weekly during catch-up. At maximum throughput the ring covers a little over eight days. If a gap is reported, pause review and restore the missing D1 pages from a verified backup or arrange a Cloudflare backfill. Never silently reset a cursor.
 
-See [the release guide](../docs/daily-catalog.md) for approval and staging. To roll back, re-enable the Mac reader from a reviewed checkout, then disable the cloud schedule with approval. Retain the journal until coverage is reconciled.
+See [the release guide](../docs/daily-catalog.md) for approval and staging. To roll back, disable the cloud schedule with approval. Retain the journal until coverage is reconciled.

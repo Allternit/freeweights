@@ -38,4 +38,4 @@ Code: Apache-2.0 (LICENSE). Catalog, manifests and ledger data: CC0 (LICENSE-CC0
 
 ## Catalog maintenance
 
-[Daily discovery and revision review](docs/daily-catalog.md) covers the metadata poll, local schedule, policy queues and pinned release inputs.
+[Daily discovery and revision review](docs/daily-catalog.md) covers the Cloudflare schedule, D1 journal, policy queues and pinned release inputs.

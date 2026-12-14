@@ -25,22 +25,11 @@ class Fake:
 
 
 class Daily(unittest.TestCase):
-    def test_resume_by_modification_even_for_old_repos(self):
-        cutoff = daily.date("2026-12-01T00:00:00Z")
-        nxt = daily.FEED + "?cursor=b"
-        client = Fake(([raw()], {"link": '<' + nxt + '>; rel="next"'}),
-                      ([raw("Old/Old", modified="2026-11-01T00:00:00Z")], {}))
-        found = []
-        self.assertEqual(daily.scan(client, None, cutoff, 1, found.extend), nxt)
-        self.assertIsNone(daily.scan(client, nxt, cutoff, 1, found.extend))
-        self.assertEqual(len(found), 1)
-
-    def test_bad_pages_fail_closed(self):
-        for url in ("http://huggingface.co/api/models", daily.FEED + "/other", "https://other.org/api/models"):
-            with self.assertRaises(ValueError):
-                daily.page(Fake(), url)
-        with self.assertRaises(ValueError):
-            daily.page(Fake(([], {})), daily.FEED)
+    def test_no_fallback_without_cloud_journal(self):
+        with patch.object(daily.discover, "Client") as client:
+            with self.assertRaisesRegex(ValueError, "Cloudflare journal required"):
+                daily.run(daily.argparse.Namespace())
+            client.assert_not_called()
 
     def test_duplicate_out_of_order_takedown_and_invalid_pin(self):
         state = {"queue": {}}
@@ -84,7 +73,7 @@ class Daily(unittest.TestCase):
             (p/"additions.jsonl").write_text("previous")
             with patch.object(daily, "refresh", side_effect=RuntimeError("network")):
                 with self.assertRaises(RuntimeError):
-                    daily.run(daily.argparse.Namespace(state_dir=p, pages=1, details=1))
+                    daily.run(daily.argparse.Namespace(state_dir=p, pages=1, details=1, cloud_journal="wrangler"))
             self.assertEqual((p/"state.json").read_text(), "{}")
             self.assertEqual((p/"additions.jsonl").read_text(), "previous")
             self.assertIn("error", json.loads((p/"status.json").read_text()))
@@ -132,15 +121,6 @@ class Daily(unittest.TestCase):
         self.assertFalse(daily.pending({"record": {}}))
         self.assertTrue(daily.pending({"attempts": 1}))
 
-    def test_expired_cursor_restarts_without_advancing_cutoff(self):
-        from unittest.mock import Mock
-        client = Mock()
-        client.get.side_effect = [RuntimeError("HTTP 410 for expired cursor"), ([raw()], {})]
-        found = []
-        self.assertIsNone(daily.resume(client, daily.FEED + "?cursor=expired",
-                                       daily.date("2026-12-01T00:00:00Z"), 1, found.extend))
-        self.assertEqual(found, [raw()])
-
     def test_reader_skips_existing_pin_before_detail_request(self):
         state = {"queue": {}}
         daily.remember(state, [raw()], set(), {}, {"newlab/model": "a" * 40}, set())
@@ -150,9 +130,9 @@ class Daily(unittest.TestCase):
     def test_completed_scan_persists_report_and_watermark(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
-            args = daily.argparse.Namespace(state_dir=p, pages=1, details=1, since="2026-11-15T00:00:00Z")
-            def snapshot(client, state, now, pages, details, journal=None):
-                state.update(since=daily.stamp(now), cursor=None, queue={
+            args = daily.argparse.Namespace(state_dir=p, pages=1, details=1, cloud_journal="wrangler")
+            def snapshot(client, state, now, pages, details, journal):
+                state.update(journal_capture=daily.stamp(now), journal_seq=3, queue={
                     "newlab/model": {"modified":"2026-12-10T00:00:00Z", "record": {}}})
                 return dict(additions=[dict(repo="NewLab/Model", pinned_commit="a"*40, link_only=False)],
                             revisions=[], review=[])
@@ -161,4 +141,4 @@ class Daily(unittest.TestCase):
             self.assertIn("NewLab/Model", (p/"REVIEW.md").read_text())
             summary = daily.read(p/"status.json")
             self.assertEqual(summary["pending"], 0)
-            self.assertEqual(summary["complete_through"], daily.read(p/"state.json")["since"])
+            self.assertEqual(summary["journal_seq"], daily.read(p/"state.json")["journal_seq"])

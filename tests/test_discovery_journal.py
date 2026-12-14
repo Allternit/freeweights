@@ -43,11 +43,8 @@ class Journal(unittest.TestCase):
         self.assertEqual(state['queue']['newlab/model']['trend'],2)
 
     def test_cloud_review_does_not_poll_listing(self):
-        state = {'queue':{},'seed_ids':[]}
-        with patch.object(d,'scan_feeds',side_effect=AssertionError('polled listing')), \
-             patch.object(j,'fetch_pages'), patch.object(j,'replay') as replay, \
-             patch.object(d,'read',wraps=d.read), patch.object(d,'hydrate'), \
+        state = {'queue':{}}
+        with patch.object(j,'replay') as replay, patch.object(d,'hydrate'), \
              patch.object(d,'baseline',return_value=({},{})), patch.object(d,'classify_queue'):
-            state['seed_ids']=sorted(k for k,v in d.read(d.CAT/'_review/content-decisions.json').items() if v['decision']=='list')
             d.refresh(None,state,d.dt.datetime.now(d.UTC),10,10,'wrangler')
             replay.assert_called_once()

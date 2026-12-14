@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Poll public HF metadata and prepare pinned Freeweights catalog batches. Never fetch weights."""
+"""Replay Cloudflare discovery pages and prepare pinned Freeweights catalog batches. Never fetch weights."""
 import argparse
 import csv
 import datetime as dt
@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-from urllib.parse import urlsplit
 
 import blocklist
 import classify
@@ -46,46 +45,6 @@ def date(s):
     if t.tzinfo is None:
         raise ValueError("UTC offset missing")
     return t
-
-
-def feed_url(sort):
-    return discover.build_url(dict(kind="model", sort=sort), 500)
-
-
-def page(client, url):
-    parsed = urlsplit(url)
-    if (parsed.scheme, parsed.netloc, parsed.path) != ("https", "huggingface.co", "/api/models"):
-        raise ValueError("Unexpected pagination URL")
-    rows, headers = client.get(url)
-    if not isinstance(rows, list) or not rows:
-        raise ValueError("Empty or invalid listing, keeping previous cursor")
-    link = headers.get("link")
-    nxt = discover.parse_next(link)
-    if (link and "next" in link and not nxt) or nxt == url:
-        raise ValueError("Broken pagination")
-    return rows, nxt
-
-
-def scan(client, cursor, cutoff, budget, consume):
-    """Only finish a window after crossing the old watermark, regardless of page budget."""
-    url = cursor or feed_url("lastModified")
-    for _ in range(budget):
-        rows, nxt = page(client, url)
-        times = [date(r["lastModified"]) for r in rows]
-        consume([r for r, t in zip(rows, times) if t >= cutoff])
-        if max(times) < cutoff or not nxt:
-            return None
-        url = nxt
-    return url
-
-
-def resume(client, cursor, cutoff, budget, consume):
-    try:
-        return scan(client, cursor, cutoff, budget, consume)
-    except RuntimeError as exc:
-        if not cursor or not str(exc).startswith(("HTTP 400 ", "HTTP 410 ")):
-            raise
-        return scan(client, None, cutoff, budget, consume)
 
 
 def baseline():
@@ -264,42 +223,7 @@ def classify_queue(state, known, pins, watch, decisions):
     return outputs
 
 
-def scan_feeds(client, state, now, pages, accept):
-    today = stamp(now)[:10]
-    if state.get("trend_day") != today:
-        hot = []
-        url = feed_url("trendingScore")
-        while url and len(hot) < 1000:
-            rows, url = page(client, url)
-            hot.extend(rows)
-        prev = set(state.get("trending", []))
-        scores = {r["id"].lower(): 1 + (r["id"].lower() in prev) for r in hot[:1000]
-                  if (r.get("trendingScore") or 0) > 0}
-        for item in state["queue"].values():
-            item.pop("trend", None)
-        accept(hot[:1000], scores)
-        state.update(trend_day=today, trending=list(scores))
-
-    # Poll current releases independently while walking historical pages.
-    if state.get("cursor"):
-        recent = date(state.get("recent_since", state["window_start"]))
-        state.setdefault("head_start", stamp(now))
-        state["head_cursor"] = resume(client, state.get("head_cursor"),
-                                      recent - dt.timedelta(hours=1), 48, accept)
-        if not state["head_cursor"]:
-            state["recent_since"] = state.pop("head_start")
-    state.setdefault("window_start", stamp(now))
-    cutoff = date(state["since"]) - dt.timedelta(hours=2)
-    state["cursor"] = resume(client, state.get("cursor"), cutoff, pages, accept)
-    if not state["cursor"]:
-        # The historical and head windows overlap. Only join fully covered windows.
-        state["since"] = max(state.pop("window_start"), state.get("recent_since", ""))
-        state.pop("head_cursor", None)
-        state.pop("head_start", None)
-        state["recent_since"] = state["since"]
-
-
-def refresh(client, state, now, pages, details, journal=None):
+def refresh(client, state, now, pages, details, journal):
     known, pins = baseline()
     watch = inclusion.watch_list()
     decisions = read(CAT / "_review/content-decisions.json")
@@ -307,25 +231,8 @@ def refresh(client, state, now, pages, details, journal=None):
     def accept(rows, hot=None):
         remember(state, rows, watch, known, pins, forced, hot)
 
-    if sorted(forced) != state.get("seed_ids"):
-        state["missing_decisions"] = []
-        for rid in sorted(forced):
-            if rid.lower() not in known and ID.fullmatch(rid):
-                try:
-                    raw, _ = client.get(f"{FEED}/{rid}")
-                except RuntimeError as e:
-                    if not str(e).startswith(("HTTP 404 ", "HTTP 401 ", "HTTP 403 ")):
-                        raise
-                    state.setdefault("missing_decisions", []).append(rid)
-                    continue
-                accept([raw])
-        state["seed_ids"] = sorted(forced)
-
-    if journal:
-        from discovery_journal import replay
-        replay(state, accept, journal, pages)
-    else:
-        scan_feeds(client, state, now, pages, accept)
+    from discovery_journal import replay
+    replay(state, accept, journal, pages)
     for key, item in list(state["queue"].items()):
         if item.get("excluded") and date(item["modified"]) < now - dt.timedelta(days=45):
             del state["queue"][key]
@@ -341,8 +248,7 @@ def report(state, outputs, summary):
              f"**{summary['additions']} additions** · **{summary['revisions']} revised pins** · "
              f"**{summary['weight_changes']} with changed weight hashes**", "",
              f"Pending metadata checks: {summary['pending']}. Unavailable: {summary['unavailable']}.",
-             (f"Cloud journal through page {summary['journal_seq']} at {summary['journal_capture']}."
-              if "journal_seq" in summary else f"Historical catch-up: {'in progress' if summary['catching_up'] else 'complete'}."),
+             f"Cloud journal through page {summary['journal_seq']} at {summary['journal_capture']}.",
              "", "## Newest candidates", "", "| Repository | Last changed | Listing | Pin |",
              "|---|---|---|---|"]
     modified = lambda row: state["queue"][row["repo"].lower()]["modified"]
@@ -363,17 +269,18 @@ def report(state, outputs, summary):
 
 
 def run(args):
+    if not getattr(args, "cloud_journal", None):
+        raise ValueError("Cloudflare journal required")
     home = args.state_dir.resolve()
     home.mkdir(parents=True, exist_ok=True)
     now = dt.datetime.now(UTC)
     with (home / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         path = home / "state.json"
-        state = read(path) if path.exists() else dict(queue={}, since=args.since)
+        state = read(path) if path.exists() else dict(queue={})
         client = discover.Client()
         try:
-            journal = getattr(args, "cloud_journal", None)
-            outputs = refresh(client, state, now, args.pages, args.details, journal)
+            outputs = refresh(client, state, now, args.pages, args.details, args.cloud_journal)
             # A metadata snapshot is local evidence, never an instruction to publish.
             for row in outputs["review"]:
                 if row["reason"] in ("format", "hygiene", "content", "license") and row["verdict"] in ("refused", "out"):
@@ -387,14 +294,10 @@ def run(args):
             items = state["queue"].values()
             summary["weight_changes"] = sum(r["weights"] == "changed" for r in outputs["revisions"])
             summary["excluded"] = sum(bool(i.get("excluded")) for i in items)
-            summary.update(at=stamp(now), complete_through=state["since"], catching_up=bool(state.get("cursor")),
-                           recent_through=state.get("recent_since"), calls=client.calls, pending=sum(pending(i) for i in items),
-                           unavailable=sum(bool(i.get("unavailable")) for i in items),
-                           missing_decisions=state.get("missing_decisions", []))
-            if journal:
-                summary.update(journal_seq=state.get("journal_seq", 0), journal_capture=state.get("journal_capture"))
-                for key in ("complete_through", "recent_through", "catching_up"):
-                    summary.pop(key)
+            summary.update(at=stamp(now), journal_seq=state.get("journal_seq", 0),
+                           journal_capture=state.get("journal_capture"), calls=client.calls,
+                           pending=sum(pending(i) for i in items),
+                           unavailable=sum(bool(i.get("unavailable")) for i in items))
             atomic(home / "REVIEW.md", report(state, outputs, summary))
             atomic(path, json.dumps(state))
         except Exception as exc:
@@ -408,10 +311,9 @@ if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, default=ROOT / "work/daily")
-    parser.add_argument("--since", default="2026-11-15T00:00:00Z", help="initial UTC watermark")
     parser.add_argument("--pages", type=int, default=80)
     parser.add_argument("--details", type=int, default=220)
-    parser.add_argument("--cloud-journal", metavar="WRANGLER", help="read D1 pages via this Wrangler executable instead of polling HF listings")
+    parser.add_argument("--cloud-journal", required=True, metavar="WRANGLER", help="read D1 pages via Wrangler")
     args = parser.parse_args()
     if min(args.pages, args.details) < 1:
         parser.error("positive budgets required")
