@@ -1,12 +1,12 @@
 ---
 title: What gets listed
 nav_label: What gets listed
-summary: If Hugging Face lists a model we list it, hosted or from the publisher; the four gates (format, license, content, hygiene) and the tiers.
+summary: How new releases and changed weights reach the catalog through four checks and the inclusion tiers.
 group: Policy
 order: 7.5
-updated: 2026-11-14
+updated: 2026-12-13
 sections:
-  - {id: list-all, title: "If Hugging Face lists it, we list it"}
+  - {id: list-all, title: "How new releases reach the catalog"}
   - {id: gates, title: The four gates}
   - {id: formats, title: Formats and the header check}
   - {id: tiers, title: Tiers}
@@ -15,9 +15,13 @@ sections:
 ---
 Rules decide what gets listed, not one person reading every repo. The same rules are code in the public repo: `scripts/inclusion.py`, `scripts/formats.py`, `policy/licenses.json` and `scripts/classify.py`, which applies them with no network.
 
-## If Hugging Face lists it, we list it {#list-all}
+## How new releases reach the catalog {#list-all}
 
-Every repo that discovery finds on Hugging Face gets a catalog entry, unless a gate below refuses it. The review queue is no longer a hold list: a license no person has read does not keep a model off the catalog. The license decides only how the entry works:
+Freeweights checks Hugging Face for new models and changes to older repositories. The importer checks publisher releases, recent activity and trending models. The inclusion tiers below determine which entries qualify. A repository update can change a README without changing any weights.
+
+Each candidate records the exact upstream revision. Changes to an existing entry go through review before a catalog release replaces its pin. The published entry stays on the previous revision during review. The checks and release process can delay a listing.
+
+The license determines how you get the files. An unresolved license can qualify only for a link to the publisher.
 
 - **Hosted (signed).** The license allows copies with no click-through or acceptance gate at the source and no territory limit. The entry has a signed manifest and our sources, and the license file is one of the manifest's files when the repo has one. Permissive licenses, the custom licenses a person read, and three families whose terms show on the entry: OpenMDW 1.1 (keep the agreement and copyright notices with the files), LFM 1.0 (commercial use only for organisations under US$10M annual revenue) and OpenRAIL++-M (the use restrictions in Attachment A pass on to you).
 - **From the publisher (link only).** The entry shows the facts and sends the download to the publisher's Hugging Face page. No manifest, no copy. Every such entry says why:
