@@ -1,0 +1,15 @@
+name = "freeweights-discovery"
+main = "index.mjs"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["fetch_redirect_error"]
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["* * * * *"]
+
+# Copy this file to wrangler.local.toml and set only the new discovery database ID.
+[[d1_databases]]
+binding = "JOURNAL"
+database_name = "freeweights-discovery"
+database_id = "REPLACE_WITH_DISCOVERY_DATABASE_ID"

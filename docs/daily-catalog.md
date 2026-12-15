@@ -1,0 +1,26 @@
+# Daily catalog review
+
+The [Cloudflare Worker](../discovery/README.md) is the only scheduled collector. It records public Hugging Face metadata in a private D1 journal. No inference calls or weight downloads are involved. If collection stops, investigate the Worker and D1. There is no laptop fallback.
+
+## Interpret a run
+
+Use the manual release procedure in the Worker guide to set `state` and replay the journal on an authorized release runner. Keep the review directory private. The importer requires D1 and fetches only pinned revision details for policy and weight checks. It never scans listings. Use one reviewer process per state directory.
+
+- `REVIEW.md` summarizes the newest 40 candidates and confirmed weight hash changes.
+- `status.json` records the last attempt, journal sequence and capture time, pending metadata, unavailable entries and counts. A completed listing window does not mean all detail requests finished.
+- `additions.jsonl` holds candidate batch inputs. A link-only verdict stays link only. Signed candidates still need the normal header, hash, duplicate, provenance and signature checks.
+- `revisions.jsonl` pairs an older pin with a proposed entry. Weight comparison covers available LFS weight SHA-256 sets. Unknown means the evidence is insufficient. A matching set can still hide a changed config, filename or license.
+- `review.jsonl` contains review reasons, including missing parents, held content and recent exclusions. A batch never overrides a human audit.
+- `state.json` retains pending records and cursor progress. Treat upstream names and metadata as untrusted. Read the release logs if the status has an error, has gone stale, or the pending count keeps rising. Check API availability, the interpreter path, disk space and rate limits. Preserve the previous watermark when retrying. Unavailable details may need a fresh scan.
+
+## Stage an addition
+
+Review the exact publisher, revision, model purpose, files, lineage, terms and classification. Use a clean release worktree and a fresh date-based batch name. Supply the exact 40-character SHA in place of the example placeholder.
+
+```sh
+python3.11 scripts/stage_daily_catalog.py daily-20261213 'org/model@FULL_SHA' --state-dir "$state"
+```
+
+Repeat with `--apply` after checking the preview. The command re-evaluates policy and writes one new file under `catalog/_audit/batches/`, consumed by `build_catalog.py`. It refuses stale selections, duplicates, existing batch names and revision replacements. For a revision, review the old pin and update its original batch or manual audit record in a dedicated change. Check the license again even if the weight hashes match.
+
+Use the normal release process for manifest generation, signing, validation, catalog and device overlays, static pages, API data, registry and cache refresh. Verify the published commit, signature and source availability in each client. Retain the previous signed release for rollback.
