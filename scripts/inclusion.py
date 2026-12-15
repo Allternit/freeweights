@@ -44,7 +44,9 @@ RULE_METHODS = ("tag", "text-hash", "inherited", "reviewed")  # a "rule-based li
 
 def watch_list():
     """T0 lab orgs. Trusted quant orgs ("quants") are not T0: their repos are variants of a base."""
-    try: return {o.lower() for o in json.load(open(WATCH_LIST_FILE, encoding="utf-8")).get("labs", [])}
+    try:
+        with open(WATCH_LIST_FILE, encoding="utf-8") as f:
+            return {o.lower() for o in json.load(f).get("labs", [])}
     except (OSError, ValueError): return set()
 
 def _months_since(iso, now):

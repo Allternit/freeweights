@@ -66,7 +66,8 @@ def license_tag(rec):
 def load_reviewed(path):
     """Repo decisions a person made (catalog/_audit/licenses.csv): {repo: verdict}."""
     out = {}
-    try: rows = list(csv.DictReader(open(path, encoding="utf-8")))
+    try:
+        with open(path, encoding="utf-8") as f: rows = list(csv.DictReader(f))
     except OSError: return out
     for c in rows:
         red, lid = c.get("redistribution", ""), c.get("license_id", "")
@@ -85,7 +86,8 @@ def load_decisions(path):
 
 def load_catalog(path, ids=None):
     """Already-listed rows act as known parents: {id: verdict}. With `ids` (a dict) also fills {id: license_id}."""
-    try: rows = json.load(open(path, encoding="utf-8")).get("models", [])
+    try:
+        with open(path, encoding="utf-8") as f: rows = json.load(f).get("models", [])
     except (OSError, ValueError): return {}
     if ids is not None: ids.update({r["id"]: r.get("license_id") for r in rows})
     out = {}

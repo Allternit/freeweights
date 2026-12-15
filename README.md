@@ -35,3 +35,7 @@ Takedowns: `python3 scripts/fw_admin.py takedown <org/repo> --reason <class> --d
 After editing policy/licenses.json, run `python3 scripts/licenses.py --write-docs`.
 
 Code: Apache-2.0 (LICENSE). Catalog, manifests and ledger data: CC0 (LICENSE-CC0.txt in each folder). Future C tools: MIT. Model weights keep their own licenses, listed per model.
+
+## Catalog maintenance
+
+[Daily discovery and revision review](docs/daily-catalog.md) covers the Cloudflare schedule, D1 journal, policy queues and pinned release inputs.
