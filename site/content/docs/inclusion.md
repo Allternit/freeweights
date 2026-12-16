@@ -17,6 +17,10 @@ Rules decide what gets listed, not one person reading every repo. The same rules
 
 ## How new releases reach the catalog {#list-all}
 
+**New from publishers** shows recent releases from watchlisted labs between catalog builds. These links open the exact file revision on Hugging Face. The publisher declares the license. Check its terms before using the files. Freeweights has not signed these downloads.
+
+Automatic listings require a public model card, a supported task, a recognized permissive license and Safetensors weight hashes. Releases that need a content or license review follow the regular catalog process. Publisher links can disappear when the source changes or becomes unavailable. Apps and the CLI keep using reviewed catalog entries.
+
 Freeweights checks Hugging Face for new models and changes to older repositories. The importer checks publisher releases, recent activity and trending models. The inclusion tiers below determine which entries qualify. A repository update can change a README without changing any weights.
 
 Each candidate records the exact upstream revision. Changes to an existing entry go through review before a catalog release replaces its pin. The published entry stays on the previous revision during review. The checks and release process can delay a listing.
