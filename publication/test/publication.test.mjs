@@ -119,3 +119,17 @@ test('usage instructions differ from declared derivatives and do not mask conten
     assert.equal((await listings(db,now)).length,expected);
   }
 });
+
+test('a rechecked publisher revision replaces all old evidence together',async()=>{
+  const db=setup();
+  await publish(db,now,reply);
+  const pin='c'.repeat(40);
+  db.add(2,id,pin);
+  const revised=structuredClone(model);
+  revised.sha=pin;
+  revised.siblings[1].lfs.sha256='d'.repeat(64);
+  await publish(db,now+2,url=>url.endsWith('README.md')?reply(url):Response.json(revised));
+  assert.equal((await listings(db,now+2))[0].sha,pin);
+  db.sql.exec("INSERT INTO publication_holds VALUES('hash:"+'d'.repeat(64)+"')");
+  assert.deepEqual(await listings(db,now+2),[]);
+});

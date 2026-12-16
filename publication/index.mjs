@@ -128,7 +128,12 @@ export async function publish(db, now, get=fetch) {
   if (passed) {
     ops.push(db.prepare(`INSERT OR IGNORE INTO publication_links(id,sha,license,task,modified,checked,fingerprint,hashes,id_key)
       SELECT id,sha,?,?,modified,?,?,?,? FROM publication_jobs WHERE id=? AND sha=?
-      ON CONFLICT(id) DO UPDATE SET checked=excluded.checked WHERE publication_links.sha=excluded.sha`)
+      ON CONFLICT(id) DO UPDATE SET sha=excluded.sha,license=excluded.license,
+        task=excluded.task,modified=excluded.modified,checked=excluded.checked,
+        fingerprint=excluded.fingerprint,hashes=excluded.hashes,id_key=excluded.id_key
+      WHERE excluded.modified>=publication_links.modified
+        AND NOT EXISTS (SELECT 1 FROM publication_links other
+          WHERE other.fingerprint=excluded.fingerprint AND other.id<>excluded.id)`)
       .bind(result.license,result.task,now,result.fingerprint,JSON.stringify(result.hashes),result.key,job.id,job.sha));
   } else {
     ops.push(db.prepare('DELETE FROM publication_links WHERE id=? AND sha=?').bind(job.id,job.sha));
