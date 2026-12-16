@@ -10,6 +10,10 @@ compatibility_date = "2025-01-01"
 # created by scripts/cf_static_routes.sh, so site traffic does not use Worker requests.
 routes = [
   { pattern = "freeweights.allternit.com/*", zone_name = "allternit.com" },
+  # Override the broad static bypass only for the public landing page.
+  { pattern = "freeweights.allternit.com/alt.freeweights.community", zone_name = "allternit.com" },
+  { pattern = "freeweights.allternit.com/alt.freeweights.community/", zone_name = "allternit.com" },
+  { pattern = "freeweights.allternit.com/alt.freeweights.community/index.html", zone_name = "allternit.com" },
 ]
 
 [build]

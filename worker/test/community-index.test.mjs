@@ -8,7 +8,7 @@ const hooks = registerHooks({resolve(specifier, context, next) {
   if (specifier === './repo') return next('./repo.ts', context);
   return next(specifier, context);
 }});
-const { ensureCommunityIndex, COMMUNITY_INDEX_KEY } = await import('../src/pages/community-index.ts');
+const { ensureCommunityIndex, COMMUNITY_INDEX_KEY, communityIndexRoute } = await import('../src/pages/community-index.ts');
 hooks.deregister();
 
 test('bootstrap creates the empty upload page once and protects a concurrent publish', async () => {
@@ -45,4 +45,28 @@ test('recovery includes served public heads only', async () => {
   assert.ok(html.includes('/alt.freeweights.community/datasets/Lab/Published/'));
   assert.doesNotMatch(html,/Secret|Withdrawn|Pending/);
   db.close();
+});
+
+test('the landing page distinguishes zero public heads from an unavailable database', async () => {
+  const request = (path, env, method = 'GET') => {
+    const url = new URL(path, 'https://freeweights.allternit.com');
+    return communityIndexRoute({url, req: new Request(url, {method}), env});
+  };
+  const landing = '/alt.freeweights.community/';
+  const env = {ACC: {prepare: () => ({bind: () => ({all: async () => ({success:true,results:[]})})})}};
+  const redirect = await request('/alt.freeweights.community?q=x', env);
+  assert.equal(redirect.headers.get('location'), landing + '?q=x');
+  const empty = await request(landing, env);
+  assert.equal(empty.status, 200);
+  assert.match(await empty.text(), /Nothing here yet/);
+  const head = await request(landing+'index.html', env, 'HEAD');
+  assert.equal(head.status, 200);
+  assert.equal(head.body, null);
+  const outage = await request(landing, {});
+  assert.equal(outage.status, 503);
+  assert.equal(outage.headers.get('retry-after'), '60');
+  assert.equal(outage.headers.get('cache-control'), 'no-store');
+  const html = await outage.text();
+  assert.match(html, /Try again/);
+  assert.doesNotMatch(html, /Nothing here yet/);
 });

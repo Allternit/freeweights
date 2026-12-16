@@ -1,3 +1,4 @@
+import type { Handler } from '../router';
 import type { Env } from '../types';
 import { esc } from '../../../site/lib/md-core.mjs';
 import { communityShell, repoPagePath } from './repo';
@@ -36,21 +37,47 @@ export function communityIndexHtml(repos: CommunityListing[], truncated = false)
  * scanning or held still serves its last clean head (spec/accounts-v1.md 11.6), so it stays listed. The scan promote step calls it after renderRepoPage / removeRepoPage.
  *   renderCommunityIndex(env) -> Promise<{ key: string; repos: number }>
  */
-export async function renderCommunityIndex(env: Env, createOnly = false): Promise<{ key: string; repos: number }> {
+async function loadCommunityIndex(env: Env) {
   if (!env.ACC) throw new Error('renderCommunityIndex: accounts database is not configured');
   const rs = await env.ACC.prepare(
     `SELECT namespace, name, kind, license_id, bytes, updated_at FROM repos
       WHERE source = 'community' AND status <> 'removed' AND head_commit IS NOT NULL AND private = 0 AND kind IN ('model', 'dataset')
       ORDER BY updated_at DESC LIMIT ?1`).bind(LIMIT + 1).all<CommunityListing>();
-  const all = rs.results || [];
+  if (rs.success === false || !Array.isArray(rs.results)) throw new Error('Community query unavailable');
+  const all = rs.results;
   const html = communityIndexHtml(all.slice(0, LIMIT), all.length > LIMIT);
+  return { html, repos: Math.min(all.length, LIMIT) };
+}
+
+export async function renderCommunityIndex(env: Env, createOnly = false): Promise<{ key: string; repos: number }> {
+  const { html, repos } = await loadCommunityIndex(env);
   await env.FW.put(COMMUNITY_INDEX_KEY, html, {
     ...(createOnly ? { onlyIf: { etagDoesNotMatch: '*' } } : {}),
     httpMetadata: { contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=300, no-transform' } });
-  return { key: COMMUNITY_INDEX_KEY, repos: Math.min(all.length, LIMIT) };
+  return { key: COMMUNITY_INDEX_KEY, repos };
 }
 
 // A fresh bucket has no index until the first upload. Never overwrite a concurrent publish.
 export async function ensureCommunityIndex(env: Env): Promise<void> {
   if (!await env.FW.head(COMMUNITY_INDEX_KEY)) await renderCommunityIndex(env, true);
 }
+
+// Exact community landing URLs only. Detail pages keep their existing storage routes.
+export const communityIndexRoute: Handler = async ({ req, env, url }) => {
+  const path = '/alt.freeweights.community/';
+  if (url.pathname === path.slice(0, -1)) {
+    return new Response(null, { status: 301, headers: { location: path + url.search } });
+  }
+  const headers = new Headers({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  try {
+    const { html } = await loadCommunityIndex(env);
+    return new Response(req.method === 'HEAD' ? null : html, { headers });
+  } catch {
+    headers.set('retry-after', '60');
+    const html = communityShell({ path, title: 'Community uploads', desc: 'Community listings are temporarily unavailable.',
+      robots: 'noindex', body: `<div class="wrap page-head"><h1 class="ph1">Community uploads</h1>
+        <p class="lead">We couldn’t load community listings. Try again in a minute.</p>
+        <p><a class="btn" href="${path}">Try again</a> <a class="link" href="/alt.freeweights/">Browse the catalog</a></p></div>` });
+    return new Response(req.method === 'HEAD' ? null : html, { status: 503, headers });
+  }
+};
