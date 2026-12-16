@@ -36,7 +36,7 @@ export function communityIndexHtml(repos: CommunityListing[], truncated = false)
  * scanning or held still serves its last clean head (spec/accounts-v1.md 11.6), so it stays listed. The scan promote step calls it after renderRepoPage / removeRepoPage.
  *   renderCommunityIndex(env) -> Promise<{ key: string; repos: number }>
  */
-export async function renderCommunityIndex(env: Env): Promise<{ key: string; repos: number }> {
+export async function renderCommunityIndex(env: Env, createOnly = false): Promise<{ key: string; repos: number }> {
   if (!env.ACC) throw new Error('renderCommunityIndex: accounts database is not configured');
   const rs = await env.ACC.prepare(
     `SELECT namespace, name, kind, license_id, bytes, updated_at FROM repos
@@ -44,6 +44,13 @@ export async function renderCommunityIndex(env: Env): Promise<{ key: string; rep
       ORDER BY updated_at DESC LIMIT ?1`).bind(LIMIT + 1).all<CommunityListing>();
   const all = rs.results || [];
   const html = communityIndexHtml(all.slice(0, LIMIT), all.length > LIMIT);
-  await env.FW.put(COMMUNITY_INDEX_KEY, html, { httpMetadata: { contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=300, no-transform' } });
+  await env.FW.put(COMMUNITY_INDEX_KEY, html, {
+    ...(createOnly ? { onlyIf: { etagDoesNotMatch: '*' } } : {}),
+    httpMetadata: { contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=300, no-transform' } });
   return { key: COMMUNITY_INDEX_KEY, repos: Math.min(all.length, LIMIT) };
+}
+
+// A fresh bucket has no index until the first upload. Never overwrite a concurrent publish.
+export async function ensureCommunityIndex(env: Env): Promise<void> {
+  if (!await env.FW.head(COMMUNITY_INDEX_KEY)) await renderCommunityIndex(env, true);
 }

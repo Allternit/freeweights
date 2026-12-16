@@ -94,3 +94,9 @@ Trade-offs while the connector serves these paths:
 - Downloads are not counted on these paths (they never were: counts happen on resolve).
 
 Deploy needs `wrangler d1 create freeweights`, the real `database_id`, and `CLOUDFLARE_ACCOUNT_ID` in the environment. Do not commit them.
+
+### Missing community index
+
+The scanner claim sweep checks for `alt.freeweights.community/index.html` in the public bucket. When absent it queries the latest public served heads and creates the page conditionally. Zero results produce an upload link and an empty state. A concurrent page write takes precedence. Index failures log a warning and leave scanner claims available.
+
+After rollout verify a scanner poll, the R2 key and both public paths (`/alt.freeweights.community/` and its explicit `index.html`). If the key exists but the page still returns 404, check the Cloud Connector rewrite, bucket mapping and cached responses. Keep the Worker-owned page separate from static catalog exports.
