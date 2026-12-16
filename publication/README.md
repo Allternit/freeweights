@@ -45,3 +45,35 @@ Replace YYYYMMDD with the release date. The selector reads the current checked j
 After reviewing the preview, repeat with `--apply` to create a new JSONL input in `catalog/_audit/batches/`. The second run selects afresh. Check its output and the diff before release. A hold or changed link during staging cancels the write. No eligible rows means no file. An existing file is never overwritten. Use a numeric suffix such as `daily-YYYYMMDD-2` for another batch.
 
 This command has no schedule or signing key. A staged batch is a proposal. Recheck holds before release and discard any withdrawn entries. The regular release still needs format checks, manifest signatures, registry validation and catalog publication before clients can search and download the new entries. Refresh the publication seed after rollout.
+
+## Prepare and verify an approved signed release
+
+Use `scripts/publication_release.py` instead of staging a batch manually when you want the runner to prepare the signed catalog. Use a fresh, disposable checkout of the reviewed release branch on the signing host. Keep both applicable takedown lists current. Keep the receipt, credentials and signing key outside the repository. The public Worker never receives the key.
+
+The preview reads D1 and public metadata. It emits a JSON receipt to standard output and the review digest to standard error. An empty list means no eligible additions.
+
+```sh
+umask 077
+receipt="${PRIVATE_RELEASE_DIR:?}/publisher-pins.json"
+journal="$(command -v wrangler)"
+batch="daily-$(date -u +%Y%m%d)"
+python3.11 scripts/publication_release.py "$batch" --cloud-journal "$journal" > "$receipt"
+```
+
+Review the IDs, revisions, license declarations, tasks, sections and weight fingerprints. Obtain explicit approval for the digest, build, upstream file reads and signing before using the next command. Never pipe the preview digest into approval. The runner selects again and rejects a changed selection. It reads format headers and hashes small non-LFS files. The disposable checkout must start clean with no build cache or pending manifests.
+
+```sh
+python3.11 scripts/publication_release.py "$batch" --cloud-journal "$journal" \
+  --approve "${REVIEWED_DIGEST:?}" --key "${RELEASE_SIGNING_KEY:?}"
+python3.11 scripts/publication_release.py --verify "$receipt"
+```
+
+The runner adds only new independent models. It compares all existing catalog rows and manifest hashes with the baseline, checks D1 again, signs new manifests, appends the registry snapshot, verifies signatures and regenerates the device overlay. Device eligibility still depends on supported formats. The runner leaves the result local and does not schedule work, upload, commit or deploy. If any step fails, isolate the failed checkout and restart from a fresh baseline. Partial files must never be published.
+
+Before approved publication, review the diff, check for new holds, and regenerate the site and Worker catalog data through the normal release process. Once the signed objects and updated catalog are public, run the following from the same release checkout.
+
+```sh
+python3.11 scripts/publication_release.py --verify "$receipt" --live
+```
+
+This checks each exact ID in the public catalog and model search. It compares the served manifest and signature bytes with the locally verified registry entry. A failure means the release is incomplete. Check origin data and caches before promoting the new policy baseline. Revisions of already signed models still use separate review.
