@@ -11,7 +11,7 @@ import type { Env, ScanSweep } from '../types';
 import { HELD_KEEP_MS, MAX_ATTEMPTS, PURGE_REASONS, SWEEP_BATCH, iso, planSweep } from './scan-state';
 import { blobKey } from './promote';
 import { removeRepoPage } from '../pages/repo';
-import { renderCommunityIndex } from '../pages/community-index';
+import { ensureCommunityIndex, renderCommunityIndex } from '../pages/community-index';
 
 const OWNER = `((owner_user_id IS NOT NULL AND owner_user_id = (SELECT owner_user_id FROM repos WHERE id = ?1))
   OR (owner_org_id IS NOT NULL AND owner_org_id = (SELECT owner_org_id FROM repos WHERE id = ?1)))`;
@@ -123,7 +123,13 @@ export async function runSweep(env: Env, nowMs = Date.now()): Promise<ScanSweep>
     await removeRepoPage(env, u);
     pages = true;
   }
-  if (pages) await renderCommunityIndex(env).catch(() => {});
+  try {
+    if (pages) await renderCommunityIndex(env);
+    else await ensureCommunityIndex(env);
+  } catch {
+    // An unavailable public bucket must not stop scanner claims.
+    console.warn('Community index refresh failed');
+  }
 
   return out;
 }

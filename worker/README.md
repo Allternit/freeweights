@@ -94,3 +94,13 @@ Trade-offs while the connector serves these paths:
 - Downloads are not counted on these paths (they never were: counts happen on resolve).
 
 Deploy needs `wrangler d1 create freeweights`, the real `database_id`, and `CLOUDFLARE_ACCOUNT_ID` in the environment. Do not commit them.
+
+### Missing community index
+
+The scanner claim sweep checks for `alt.freeweights.community/index.html` in the public bucket. When absent it queries the latest public served heads and creates the page conditionally. Zero results produce an upload link and an empty state. A concurrent page write takes precedence. Index failures log a warning and leave scanner claims available.
+
+After rollout verify a scanner poll, the R2 key and both public paths (`/alt.freeweights.community/` and its explicit `index.html`). If the key exists but the page still returns 404, check the Cloud Connector rewrite, bucket mapping and cached responses. Keep the Worker-owned page separate from static catalog exports.
+
+The Worker route table also handles the bare community path, trailing slash and explicit index. The three exact route declarations in `wrangler.toml` take precedence over a broader static bypass when active. Check deployed zone routes and Cloud Connector rewrites before rollout. Leave catalog, publisher, community detail and manifest routes intact. Confirm the bare URL redirects and the other two return HTML for GET and no body for HEAD. Each direct page request reads at most 201 public rows from ACC. An unavailable database returns an uncached 503 with a retry link. The scanner still maintains the R2 copy for connector traffic.
+
+To roll back the direct handler, first verify the R2 index and connector route, then remove only the three exact community routes through the approved release process.
