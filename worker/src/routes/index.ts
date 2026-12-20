@@ -8,6 +8,7 @@ import { treeRoute, modelInfoRoute } from './model-info';
 import { commitsRoute } from './commits';
 import { manifestsRoute } from './manifests';
 import { deviceRoute, deviceIndexRoute } from './device';
+import { communityIndexRoute } from '../pages/community-index';
 import { pagesRoute } from './pages';
 import { resolveRoute } from './resolve';
 import { whoamiRoute } from './whoami';
@@ -64,6 +65,7 @@ export const ROUTES: Route[] = [
   route(/^\/manifests\/([^/]+)\/([^/]+?)\.json(\.minisig)?$/, manifestsRoute),
   route(/^\/api\/models\/([^/]+)\/([^/]+)\/device$/, deviceRoute),
   route(/^\/api\/device\/index$/, deviceIndexRoute),
+  route(/^\/alt\.freeweights\.community(?:\/(?:index\.html)?)?$/, communityIndexRoute),
   route(/^\/(alt\.freeweights\.[a-z0-9.-]+)\/([^/]+)\/([^/]+)(\/(?:index\.html)?)?$/, pagesRoute),
   route(/^\/([^/]+)\/([^/]+)\/resolve\/([^/]+)\/(.+)$/, resolveRoute),
 

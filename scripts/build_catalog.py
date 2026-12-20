@@ -101,6 +101,14 @@ def prefetch(e):
     if os.path.exists(cp): return "cached"
     repo, commit = e["repo"], e["pinned_commit"] or None
     info = mm.http(f"https://huggingface.co/api/models/{repo}" + (f"/revision/{commit}" if commit else "") + "?blobs=true")
+    if "publisher_fingerprint" in e:
+        from promote_publications import matches
+        if (info.get("id") != repo or not commit or info.get("sha") != commit
+                or info.get("private") is not False or info.get("gated") is not False or info.get("disabled")
+                or info.get("pipeline_tag") != e["pipeline_tag"]
+                or (info.get("cardData") or {}).get("license") != e["license_id"].lower()
+                or not matches(info, {"fingerprint": e["publisher_fingerprint"]})):
+            raise ValueError("publisher metadata changed before prefetch")
     sib = info.get("siblings", [])
     res = {"info": slim(info), "commit": info.get("sha")}
     if e["link_only"] or info.get("gated"):
@@ -361,13 +369,36 @@ def row_file(r, ids):
     """catalog/rows/<org>__<repo>.json; a non-model entry whose id collides with another kind gets a kind prefix."""
     return fname(r["id"]) + ".json" if r["kind"] == "model" or ids[r["id"]] == 1 else f"{r['kind']}__{fname(r['id'])}.json"
 
+def append_publications(catalog, additions, expected):
+    """Keep existing rows intact. Only independent, permissive new models qualify."""
+    existing = {row["id"].lower() for row in catalog["models"]}
+    names = {fname(rid) for rid in existing}
+    if not expected or sorted(r["id"] for r in additions) != sorted(expected):
+        raise ValueError("incomplete publication batch")
+    sections = {s["id"]: dict(s) for s in catalog["sections"]}
+    for row in additions:
+        rid = row["id"].lower()
+        if (fname(rid) in names or row["kind"] != "model" or not row.get("manifest_url")
+                or row["license_class"] != "permissive" or row["redistribution"] != "yes"
+                or row["relation"]["type"] != "base" or row.get("base_model")
+                or row.get("abliterated") or row.get("requires_terms")):
+            raise ValueError("ineligible publication: " + rid)
+        names.add(fname(rid))
+        sections[row["section"]]["count"] += 1
+    models = sorted(catalog["models"] + additions, key=lambda r: (r["section"], r["id"], r["kind"]))
+    return dict(catalog, sections=list(sections.values()), models=models)
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--only", nargs="*"); ap.add_argument("--no-sign", action="store_true")
     ap.add_argument("--offline", action="store_true", help="no network: reuse existing manifests and catalog rows")
     ap.add_argument("--key", default=os.path.expanduser("~/.config/freeweights/minisign.key"))
     ap.add_argument("--jobs", type=int, default=4, help="threads for batch prefetch (network)")
     ap.add_argument("--prefetch-only", action="store_true", help="fill work/build-cache for batch repos, then stop")
+    ap.add_argument("--append-publications", action="store_true", help="unsigned, offline additions only")
     a = ap.parse_args()
+    if a.append_publications and not (a.only and a.offline and a.no_sign and not a.prefetch_only):
+        ap.error("--append-publications requires --offline --no-sign --only ID ...")
     cands = list(csv.DictReader(open(os.path.join(CAT, "_audit", "licenses.csv"), encoding="utf-8"))) + EXTRA
     batch = [e for e in load_batches() if not (a.only and e["repo"] not in a.only)]
     csv_ids = {c["repo"] for c in cands}
@@ -388,6 +419,12 @@ def main():
     prev = {}
     for old in glob.glob(os.path.join(CAT, "rows", "*.json")):
         d = json.load(open(old, encoding="utf-8")); prev[d["id"]] = d
+    if a.append_publications:
+        if (sorted(e["repo"] for e in batch) != sorted(a.only)
+                or any(os.path.exists(os.path.join(d, fname(rid) + ".json"))
+                       for rid in a.only for d in (MAN, os.path.join(CAT, "rows")))):
+            raise ValueError("expected new batch IDs with unused filenames")
+        cands = batch
     reuploads, listed_w = [], {}
     for pid, pr_ in prev.items():
         mp = os.path.join(MAN, fname(pid) + ".json")
@@ -542,6 +579,19 @@ def main():
     if reuploads: print(f"exact re-uploads left out: {len(reuploads)}")
     print(f"\nmanifests: {len(signed)} signed, {len(unchanged)} unchanged, {len(pending)} pending a signature (.pending/manifests/, not served)")
     if blocked_ids: print(f"blocked by the takedown blocklist: {len(blocked_ids)}")
+    if a.append_publications:
+        path = os.path.join(CAT, "catalog.json")
+        with open(path, encoding="utf-8") as source:
+            cat = append_publications(json.load(source), rows, a.only)
+        errors = check(cat, cschema)
+        for row in rows:
+            errors.extend(check(row, cschema))
+        if errors:
+            raise ValueError(f"invalid publication rows: {errors[:3]}")
+        for row in rows:
+            write(os.path.join(CAT, "rows", fname(row["id"]) + ".json"), row)
+        write(path, cat)
+        return
     if a.only: return
     # validate + write
     for r in rows:

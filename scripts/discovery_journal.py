@@ -9,6 +9,10 @@ def fetch_pages(wrangler, after, limit):
     # Bound both the command response and the number of rows read by primary key.
     query = ("SELECT seq,captured,feed,payload FROM discovery_pages "
              f"WHERE seq > {int(after)} ORDER BY seq LIMIT {int(limit)}")
+    return query_rows(wrangler, query)
+
+
+def query_rows(wrangler, query):
     proc = subprocess.run([wrangler, "d1", "execute", "freeweights-discovery", "--remote",
                            "--json", "--command", query], timeout=90, check=True,
                           env={**os.environ, "WRANGLER_SEND_METRICS": "false"},
