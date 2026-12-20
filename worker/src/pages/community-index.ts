@@ -43,7 +43,7 @@ async function loadCommunityIndex(env: Env) {
     `SELECT namespace, name, kind, license_id, bytes, updated_at FROM repos
       WHERE source = 'community' AND status <> 'removed' AND head_commit IS NOT NULL AND private = 0 AND kind IN ('model', 'dataset')
       ORDER BY updated_at DESC LIMIT ?1`).bind(LIMIT + 1).all<CommunityListing>();
-  if (rs.success === false || !Array.isArray(rs.results)) throw new Error('Community query unavailable');
+  if ((rs as { success?: boolean }).success === false || !Array.isArray(rs.results)) throw new Error('Community query unavailable');
   const all = rs.results;
   const html = communityIndexHtml(all.slice(0, LIMIT), all.length > LIMIT);
   return { html, repos: Math.min(all.length, LIMIT) };
