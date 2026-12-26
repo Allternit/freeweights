@@ -137,3 +137,7 @@ This checks the proposed files only. Keep publication paused for a compromised o
 ## Independent publisher shortlist
 
 On the private runner, use `umask 077` and redirect `python3.11 scripts/publisher_candidates.py --cloud-journal "$wrangler"` to a private file. The defaults screen up to 20 repositories in the latest 40 pages. The report is provisional if either takedown list is unavailable. Verify identity, upstream authorship, license, training status and custom code before considering an exact commit exception. The tool cannot grant trust, stage or sign a release.
+
+## Replacing signed weights
+
+Use the [single-revision procedure](../docs/daily-catalog.md#prepare-and-sign-one-replacement) for an existing ID. Each release needs a fresh review against the live baseline, approval for preparation and a separate signing digest for the complete file changes. Publication has its own approval. Keep scheduled discovery read-only with respect to signing keys. A fresh tick only qualifies when discovery recorded a successful page on that tick and cleared its error and retry state.

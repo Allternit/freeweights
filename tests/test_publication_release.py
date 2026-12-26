@@ -47,7 +47,11 @@ class Release(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.exercise(Path(tmp), hold=True)
 
-    def exercise(self, tmp, hold=False):
+    def test_revision_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.exercise(Path(tmp), revision=True)
+
+    def exercise(self, tmp, hold=False, revision=False):
         repo = tmp / "fixture"
         for directory in ("scripts", "spec", "policy"):
             shutil.copytree(ROOT / directory, repo / directory, ignore=shutil.ignore_patterns("__pycache__"))
@@ -77,6 +81,7 @@ class Release(unittest.TestCase):
         invoke("minisign", "-G", "-W", "-p", pub, "-s", key)
         invoke(sys.executable, "scripts/registry_chain.py", "snapshot", "--key", key)
         # The fixture needs a real clean baseline. All Git operations stay under TemporaryDirectory.
+        (repo / ".gitignore").write_text("work/\n.pending/\n")
         invoke("git", "init", "-q")
         invoke("git", "add", ".")
         invoke("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -118,7 +123,15 @@ urllib.request.urlopen = local
         reader = tmp / "journal"
         reader.write_text("""#!/bin/sh
 case "$*" in
-  *last_tick*) echo '[{"success":true,"results":[{"ready":1,"lag":0,"last_tick":'$(date +%s)'000}]}]'; exit 0 ;;
+  *"SELECT 1 FROM publication_holds"*)
+    if test -f .pending/hold; then
+      echo '[{"success":true,"results":[{"blocked":1}]}]'
+    else
+      echo '[{"success":true,"results":[]}]'
+    fi
+    exit 0 ;;
+  *"SELECT 1 FROM publication_policy"*) echo '[{"success":true,"results":[]}]'; exit 0 ;;
+  *last_tick*) ms=$(date +%s)000; echo '[{"success":true,"results":[{"ready":1,"lag":0,"last_tick":'$ms',"success":'$ms' }]}]'; exit 0 ;;
 esac
 """ + "echo '" + json.dumps([dict(success=True, results=[link])]) + "'\n")
         reader.chmod(0o700)
@@ -147,6 +160,47 @@ fi
         verify = [sys.executable, "scripts/publication_release.py", "--verify", str(receipt)]
         self.assertIn("Verified 1", invoke(*verify))
         self.assertTrue((repo / "catalog/overlay/device.json").exists())
+        if revision:
+            (repo / "work").rename(tmp / "initial-work")
+            invoke("git", "add", ".")
+            invoke("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                   "commit", "-q", "-m", "synthetic initial release")
+            details["sha"] = "c"*40
+            details["siblings"][1]["lfs"]["sha256"] = "d"*64
+            (tmp / "metadata.json").write_text(json.dumps(details))
+            def rows():
+                return json.loads((repo / "catalog/catalog.json").read_text())["models"]
+            original = rows()[0]
+            source = invoke(sys.executable, "-c", "import sys,review_revision as r; "
+                            "print(r.preview(*sys.argv[1:4],r.daily.discover.Client(),sys.argv[4])[0]['approval_digest'])",
+                            rid, sha, details["sha"], reader).strip()
+            cmd = [sys.executable, "scripts/release_revision.py", rid, sha, details["sha"],
+                   "--cloud-journal", reader, "--approve", source]
+            invoke(*cmd)
+            bundle = repo / ".pending/revision.json"
+            data = bundle.read_bytes()
+            self.assertEqual([f["path"] for f in json.loads(data)["changes"]], ["model.safetensors"])
+            signing = hashlib.sha256(data).hexdigest()
+            def sign(approval, fail=True):
+                return invoke(*cmd, "--sign", approval, "--key", key, fail=fail)
+            self.assertIn("wrong signing approval", sign(source))
+            bundle.write_bytes(data + b" ")
+            self.assertIn("wrong signing approval", sign(signing))
+            bundle.write_bytes(data)
+            hold_marker = repo / ".pending/hold"
+            hold_marker.touch()
+            self.assertIn("publisher hold", sign(signing))
+            hold_marker.unlink()
+            self.assertEqual(invoke("git", "status", "--porcelain"), "")
+            self.assertIn("Local revision verified", sign(signing, fail=False))
+            self.assertEqual([r["id"] for r in rows()], [rid])
+            self.assertEqual(rows()[0]["added_at"], original["added_at"])
+            snapshot = json.loads((repo / "ledger/snapshot.json").read_text())
+            self.assertEqual((snapshot["seq"], snapshot["count"]), (3, 1))
+            batch = repo / "catalog/_audit/batches/daily-20261215.jsonl"
+            self.assertEqual(json.loads(batch.read_text())["pinned_commit"], details["sha"])
+            self.assertIn("Verified 1", invoke(*verify[:-1], repo / ".pending/pins.json"))
+            return
         pins[0]["fingerprint"] = "f"*64
         receipt.write_text(json.dumps(pins))
         self.assertIn("weight mismatch", invoke(*verify, fail=True))

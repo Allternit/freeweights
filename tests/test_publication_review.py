@@ -15,11 +15,13 @@ publisher = review.publisher
 
 class Review(unittest.TestCase):
     def test_health(self):
-        good = dict(ready=1, lag=0, last_tick=1000000)
+        good = dict(ready=1, lag=0, last_tick=1000000, success=1000000)
         with patch.object(publisher.time, "time", return_value=1000), patch.object(publisher, "query_rows") as query:
             query.return_value = [good]
             publisher.health("reader")
-            for invalid in [dict(ready=0), dict(lag=5), dict(lag=-1), dict(last_tick=0), dict(last_tick=1100000)]:
+            for invalid in [dict(ready=0), dict(lag=5), dict(lag=-1), dict(last_tick=0, success=0),
+                            dict(last_tick=1100000, success=1100000), dict(success=None),
+                            dict(success=999999), dict(error=429), dict(retry_at=1100000)]:
                 query.return_value = [dict(good, **invalid)]
                 with self.assertRaises(ValueError):
                     publisher.health("reader")
@@ -117,5 +119,8 @@ class Review(unittest.TestCase):
         self.assertEqual(digest,revision.revision_digest(evidence))
         for change in (dict(previous="f"*40),dict(prior_manifest="e"*64),dict(weight_files=[])):
             self.assertNotEqual(digest,revision.revision_digest(dict(evidence,**change)))
+        evidence["proposed"]["audit"] = {"method": "inherited"}
+        self.assertNotEqual(digest, revision.revision_digest(evidence))
+        del evidence["proposed"]["audit"]
         evidence["proposed"]["license_id"] = "other"
         self.assertNotEqual(digest,revision.revision_digest(evidence))

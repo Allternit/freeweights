@@ -26,9 +26,14 @@ ORDER BY l.id
 
 def health(wrangler):
     # A collector tick is one minute. The publisher consumes up to four pages per tick.
-    rows = query_rows(wrangler, """SELECT ready,version-seq AS lag,last_tick
+    rows = query_rows(wrangler, """SELECT ready,version-seq AS lag,last_tick,
+        json_extract(progress,'$.lastSuccess') AS success,
+        json_extract(progress,'$.lastError') AS error,
+        json_extract(progress,'$.retryAt') AS retry_at
         FROM publication_state JOIN discovery_state USING(id) WHERE id=1""")
     if (len(rows) != 1 or rows[0]["ready"] != 1 or not 0 <= rows[0]["lag"] <= 4
+            or rows[0].get("error") is not None or rows[0].get("retry_at") is not None
+            or type(rows[0].get("success")) is not int or rows[0]["success"] != rows[0]["last_tick"]
             or not -60000 <= time.time()*1000 - rows[0]["last_tick"] <= 15*60000):
         raise ValueError("publication disabled, stale or behind discovery")
 

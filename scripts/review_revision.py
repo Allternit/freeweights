@@ -47,9 +47,20 @@ def revision_digest(evidence):
     """Bind both revisions, paths and policy fields while excluding volatile popularity."""
     row = evidence["proposed"]
     facts = {k:v for k,v in row.items() if k not in ("signals", "audit")}
+    facts["audit_method"] = (row.get("audit") or {}).get("method")
     return release.digest(json.dumps(dict(previous=evidence["previous"], prior_manifest=evidence["prior_manifest"],
         proposed=facts, fingerprint=evidence["fingerprint"], weight_files=evidence["weight_files"]),
         sort_keys=True, separators=(",", ":")).encode())
+
+
+def source_batch(rid):
+    key = rid.lower()
+    sources = [(file, row) for file in daily.BATCH.glob("*.jsonl")
+               for line in file.read_text().splitlines() if line.strip()
+               for row in [json.loads(line)] if row["repo"].lower() == key]
+    if len(sources) != 1:
+        raise ValueError("expected exactly one source batch")
+    return sources[0]
 
 
 def preview(rid, previous, sha, client, wrangler):
@@ -66,12 +77,7 @@ def preview(rid, previous, sha, client, wrangler):
     with (daily.CAT / "_audit/licenses.csv").open() as source:
         if any(row["repo"].lower() == key for row in csv.DictReader(source)):
             raise ValueError("manual audit takes precedence")
-    sources = [(file, row) for file in daily.BATCH.glob("*.jsonl")
-               for line in file.read_text().splitlines() if line.strip()
-               for row in [json.loads(line)] if row["repo"].lower() == key]
-    if len(sources) != 1:
-        raise ValueError("expected exactly one source batch")
-    batch, old = sources[0]
+    batch, old = source_batch(rid)
     data = path.read_bytes()
     if (release.snapshot().get(rid) != release.digest(data)
             or release.verify_ledger.minisign_ok(str(path), release.PUB) is not None):
