@@ -73,3 +73,22 @@ class Promotion(unittest.TestCase):
             dest.write_text("")
             with self.assertRaises(FileExistsError):
                 promotion.promote(name, "", True)
+
+    def test_reviewed_release_is_bound_to_one_commit(self):
+        self.model["id"] = "Independent/Model"
+        link = dict(self.link, id=self.model["id"])
+        def select():
+            client = daily.discover.Client(opener=lambda url, headers: (200, {}, json.dumps(self.model)))
+            return promotion.select([link], client, "daily-20261225")
+        with patch.object(daily, "baseline", return_value=({}, {})), patch.object(promotion, "reviewed_publications") as approvals:
+            approvals.return_value = {"independent/model": "c"*40}
+            self.assertEqual(select(), [])
+            approvals.return_value = {"independent/model": link["sha"]}
+            self.assertEqual(select()[0]["repo"], self.model["id"])
+            self.model["gated"] = True
+            self.assertEqual(select(), [])
+
+
+    def test_pickle_companion_invalidates_a_weight_fingerprint(self):
+        self.model["siblings"].append(dict(rfilename="payload.PKL", lfs=dict(sha256="b"*64)))
+        self.assertFalse(promotion.matches(self.model, self.link))

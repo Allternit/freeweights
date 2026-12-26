@@ -131,7 +131,7 @@ async function removeRepo(env: Env, id: string, b: Record<string, unknown>) {
         .bind(...chunk.flatMap((h) => [h, b.reason_class, id])));
     }
   }
-  if (typeof b.report_id === 'string') stmts.push(db.prepare("UPDATE reports SET status = 'actioned', resolution = ?2, updated_at = ?3 WHERE id = ?1 AND status = 'open'").bind(b.report_id, `removed: ${b.reason_class}`, now));
+  if (typeof b.report_id === 'string') stmts.push(db.prepare("UPDATE reports SET status = 'actioned', resolution = ?2, updated_at = ?3 WHERE id = ?1 AND status = 'open' AND target_id NOT LIKE 'appeal:%'").bind(b.report_id, `removed: ${b.reason_class}`, now));
   stmts.push(audit(env, 'repo.remove', 'repo', id, { reason_class: b.reason_class, blocklist: b.blocklist === true, purge: b.purge === true, report_id: b.report_id ?? null }));
   await db.batch(stmts);
 

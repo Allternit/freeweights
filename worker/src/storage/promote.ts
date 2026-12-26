@@ -9,7 +9,7 @@
 // (regular files too, with transfer 'basic'), and queues one scans row per new file.
 import type { Env, RepoRow, RepoStatus, ScanStatus } from '../types';
 import { iso, parseTree, promotableChain, repoStatusFrom, type PendingCommit, type TreeFile } from './scan-state';
-import { renderRepoPage } from '../pages/repo';
+import { renderRepoPage, removeRepoPage } from '../pages/repo';
 import { renderCommunityIndex } from '../pages/community-index';
 
 export const blobKey = (repoId: string, sha256: string) => `repos/${repoId}/blobs/${sha256}`;
@@ -151,16 +151,36 @@ const README_MAX = 200 * 1024;
  */
 export async function publishPage(env: Env, repoId: string): Promise<void> {
   try {
-    const repo = await env.ACC!.prepare(`SELECT * FROM repos WHERE id = ?`).bind(repoId).first<RepoRow>();
-    // Any repo with a served head gets a page (a newer commit scanning or held leaves the head served).
-    if (!repo || repo.status === 'removed' || repo.private || !repo.head_commit) return;
-    const c = await env.ACC!.prepare(`SELECT tree_key FROM commits WHERE oid = ?`).bind(repo.head_commit).first<{ tree_key: string }>();
-    const files = c ? await readServedTree(env, c.tree_key) : null;
-    if (!files) return;
-    const rd = files.find((f) => f.path === 'README.md');
-    let readme: string | null = null;
-    if (rd && rd.size <= README_MAX) readme = (await (await env.FW.get(blobKey(repo.id, rd.sha256)))?.text()) ?? null;
-    await renderRepoPage(env, repo, { commit: repo.head_commit, files: files.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256, state: 'clean' as const })), readme, owner: repo.namespace });
+    await renderHead(env, repoId);
     await renderCommunityIndex(env);
-  } catch { /* logged by the caller's tail only; see doc comment */ }
+  } catch { /* An unavailable page must not roll back scan promotion. */ }
+}
+
+async function renderHead(env: Env, repoId: string): Promise<void> {
+  const repo = await env.ACC!.prepare(`SELECT * FROM repos WHERE id = ?`).bind(repoId).first<RepoRow>();
+  // Any repo with a served head gets a page (a newer commit scanning or held leaves the head served).
+  if (!repo || repo.source !== 'community' || repo.status === 'removed' || repo.private || !repo.head_commit) return;
+  const c = await env.ACC!.prepare(`SELECT tree_key FROM commits WHERE oid = ? AND repo_id = ?`).bind(repo.head_commit, repo.id).first<{ tree_key: string }>();
+  const files = c ? await readServedTree(env, c.tree_key) : null;
+  if (!files) throw new Error('Missing served community tree');
+  const rd = files.find((f) => f.path === 'README.md');
+  let readme: string | null = null;
+  if (rd && rd.size <= README_MAX) readme = (await (await env.FW.get(blobKey(repo.id, rd.sha256)))?.text()) ?? null;
+  await renderRepoPage(env, repo, { commit: repo.head_commit, files: files.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256, state: 'clean' as const })), readme, owner: repo.namespace });
+}
+
+/** A delayed cleanup must respect a reused name or a second rename. */
+export async function reconcilePages(env: Env, previous: RepoRow): Promise<void> {
+  const cleanup = async () => {
+    const owner = await env.ACC!.prepare(
+      'SELECT * FROM repos WHERE kind = ? AND namespace = ? COLLATE BINARY AND name = ? COLLATE BINARY'
+    ).bind(previous.kind, previous.namespace, previous.name).first<RepoRow>();
+    if (owner && owner.source === 'community' && owner.status !== 'removed' && !owner.private && owner.head_commit) {
+      if (owner.id !== previous.id) await renderHead(env, owner.id);
+      return;
+    }
+    await removeRepoPage(env, previous);
+  };
+  const results = await Promise.allSettled([cleanup(), renderHead(env, previous.id), renderCommunityIndex(env)]);
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
 }

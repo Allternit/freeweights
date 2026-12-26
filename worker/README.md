@@ -104,3 +104,17 @@ After rollout verify a scanner poll, the R2 key and both public paths (`/alt.fre
 The Worker route table also handles the bare community path, trailing slash and explicit index. The three exact route declarations in `wrangler.toml` take precedence over a broader static bypass when active. Check deployed zone routes and Cloud Connector rewrites before rollout. Leave catalog, publisher, community detail and manifest routes intact. Confirm the bare URL redirects and the other two return HTML for GET and no body for HEAD. Each direct page request reads at most 201 public rows from ACC. An unavailable database returns an uncached 503 with a retry link. The scanner still maintains the R2 copy for connector traffic.
 
 To roll back the direct handler, first verify the R2 index and connector route, then remove only the three exact community routes through the approved release process.
+
+### Community page maintenance
+
+Owner moves and deletions schedule page reconciliation after the account database changes. The Worker rechecks the previous name for reuse, refreshes the current public page from the last served commit and rebuilds the index. The commit must belong to that repository. Private, deleted and unscanned heads do not generate pages. Object purge runs independently on deletion. The background work is best effort. Check Worker errors and both page paths after a storage outage, then rerun reconciliation with the previous repository row if needed. The dynamic listing reads the database directly.
+
+Run `node --test worker/test/community*.test.mjs` from the repository root with Node 24 or newer for isolated SQLite and simulated storage checks.
+
+### Repository appeals and storage visibility
+
+A signed-in owner with write scope can POST a written explanation to `/api/fw/v1/appeals/{repo_id}`. GET requires account read or write access. The route uses the current repo.remove audit event and a 30-day window. Owner deletions, deleted accounts and CSAM removals are excluded. The report target is reserved as `appeal:<repo_id>:<audit_id>`. Repeat submissions return the existing receipt. Admin notes and appeal content stay out of the status response.
+
+Assign an independent reviewer in the reports queue. Check the removal event, answer within 14 days and close the report. Restoration is a separate operator action subject to the scanner and takedown policy. The shared admin credential cannot establish reviewer independence by itself.
+
+Repository-scoped keys see only their named repository IDs and associated scan counts. Account storage reports the unused account cap after public, private and quarantined bytes. The service cap and upload switch still apply. A signed add-on allocation alone cannot enable private repositories or authorize billing.

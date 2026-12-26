@@ -7,8 +7,8 @@ import { abortMultipart, r2Creds } from '../storage/presign';
 import {
   audit, caller, findRepo, fwErr, gate, isoIn, kindOf, newId, noScope, openCheck, readJson, repoUrl, validName, writableRepo,
 } from './repo-access';
-import { removeRepoPage, repoPageUrl } from '../pages/repo';
-import { renderCommunityIndex } from '../pages/community-index';
+import { repoPageUrl } from '../pages/repo';
+import { reconcilePages } from '../storage/promote';
 
 // Repo create / delete / move / settings (plan step 7, spec/parts/write-api.yaml "repos", accounts-v1.md 11).
 // At launch: public model and dataset repos under the caller's own handle. Org namespaces and app repos
@@ -129,11 +129,8 @@ export const deleteRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () 
   ]);
   // The page and the index are removed here: this batch already released the uploads, so the sweep (which keys its
   // page cleanup on uploads still counted) never sees this repo again.
-  ctx.waitUntil((async () => {
-    await removeRepoPage(env, repo);
-    await purge(env, repo.id, open || []);
-    await renderCommunityIndex(env);
-  })().catch(notePause));
+  ctx.waitUntil(reconcilePages(env, repo).catch(notePause));
+  ctx.waitUntil(purge(env, repo.id, open || []).catch(notePause));
   return authJson({});
 });
 
@@ -182,6 +179,7 @@ export const moveRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () =>
     if (/UNIQUE/i.test(String(e))) return fwErr(409, 'conflict', 'A repo with that name already exists.');
     throw e;
   }
+  ctx.waitUntil(reconcilePages(env, repo).catch(notePause));
   return authJson({ url: repoUrl(url.origin, kind, g.user.handle, to[1]) });
 });
 
@@ -234,18 +232,25 @@ export const listMyReposRoute: Handler = ({ req, env, ctx, url }) => d1(async ()
   const k = url.searchParams.get('kind');
   if (k !== null && k !== 'model' && k !== 'dataset') return badRequest('kind is model or dataset.');
 
+  // A repository key survives moves, but cannot enumerate the rest of the account.
+  const full = c.scopes.includes('freeweights.read') || c.scopes.includes('freeweights.write');
+  const allowed = c.scopes.filter(x => x.startsWith('freeweights.repo:')).map(x => x.slice('freeweights.repo:'.length));
+  if (!full && !allowed.length) return noScope();
+  const scope = full ? null : JSON.stringify(allowed);
   const [repos, scans] = await db.batch([
     db.prepare(`SELECT id, kind, namespace, name, status, removed_reason, head_commit, bytes, created_at, updated_at FROM repos
       WHERE owner_user_id = ?1 AND source = 'community' AND kind IN ('model', 'dataset') AND (?2 IS NULL OR kind = ?2)
+        AND (?3 IS NULL OR id IN (SELECT value FROM json_each(?3)))
         AND NOT (status = 'removed' AND removed_reason IN ('owner', 'account_deleted'))
-      ORDER BY created_at DESC, id DESC LIMIT ${LIST_MAX}`).bind(c.userId, k),
+      ORDER BY created_at DESC, id DESC LIMIT ${LIST_MAX}`).bind(c.userId, k, scope),
     // waiting = 1 for a scan of a commit after the head, 0 for a scan of the head commit itself.
     db.prepare(`SELECT s.repo_id, s.status, s.findings,
         CASE WHEN s.commit_oid IS r.head_commit THEN 0 ELSE 1 END AS waiting
       FROM scans s JOIN repos r ON r.id = s.repo_id
       WHERE r.owner_user_id = ?1 AND r.source = 'community'
+        AND (?2 IS NULL OR r.id IN (SELECT value FROM json_each(?2)))
         AND (s.commit_oid IS r.head_commit
-          OR s.commit_oid IN (SELECT oid FROM commits WHERE repo_id = r.id AND rowid > COALESCE((SELECT rowid FROM commits WHERE oid = r.head_commit), 0)))`).bind(c.userId),
+          OR s.commit_oid IN (SELECT oid FROM commits WHERE repo_id = r.id AND rowid > COALESCE((SELECT rowid FROM commits WHERE oid = r.head_commit), 0)))`).bind(c.userId, scope),
   ]);
   const rows = (repos.results || []) as unknown as ListRow[];
   const byRepo = new Map<string, ScanCountRow[]>();

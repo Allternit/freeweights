@@ -68,14 +68,30 @@ def file_ok(path, f): return os.path.isfile(path) and os.path.getsize(path) == f
 def download(url, part, size):
     have = os.path.getsize(part) if os.path.exists(part) else 0
     if have > size: os.remove(part); have = 0
+    if size == 0:
+        with open(part, "wb"):
+            pass
+        return
     if have == size: return
     hdr = dict(UA)
     if have: hdr["Range"] = f"bytes={have}-"
     with urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=60) as r:
-        if have and r.status != 206: have = 0  # server ignored Range; restart
+        if r.status == 206:
+            expected = f"bytes {have}-{size-1}/{size}"
+            if r.headers.get("Content-Range") != expected:
+                raise OSError("source returned an unexpected byte range")
+        elif r.status == 200:
+            have = 0
+        else:
+            raise OSError("unexpected source response")
+        length = r.headers.get("Content-Length")
+        if length is not None and (not length.isdecimal() or int(length) != size - have):
+            raise OSError("source size disagrees with manifest")
         with open(part, "ab" if have else "wb") as out:
             done = have
             while c := r.read(1 << 20):
+                if done + len(c) > size:
+                    raise OSError("source exceeded the signed size")
                 out.write(c); done += len(c)
                 print(f"\r  {done * 100 // max(size, 1):3d}% {done}/{size}", end="", flush=True)
     print()
@@ -84,11 +100,12 @@ def sources_of(m):
     own = sorted((s for s in m["sources"] if s.get("url")), key=lambda s: (s["priority"], s["url"]))
     commit = (m.get("upstream") or {}).get("commit")
     extra = []
+    prefix = "datasets/" if m.get("section") == "alt.freeweights.datasets" else ""
     for base in MIRRORS:
         # A mirror may not keep the publisher's commit ids (re-uploads make new ones), so try the pinned
         # commit first and then main; the sha256 check decides either way.
         for rev in ([commit] if commit else []) + ["main"]:
-            extra.append({"type": "mirror", "priority": -1, "url": f"{base}/{m['id']}/resolve/{rev}/"})
+            extra.append({"type": "mirror", "priority": -1, "url": f"{base}/{prefix}{m['id']}/resolve/{rev}/"})
     return extra + own
 
 def cmd_get(a):
@@ -560,20 +577,87 @@ def put_part(url, path, offset, length):
     _, hdr, _ = http("PUT", url, None, data)
     return {k.lower(): v for k, v in hdr.items()}.get("etag", "").strip()
 
+def upload_checkpoint(o, href, chunk):
+    # Signed URLs change on retry. The reservation path persists until expiry.
+    url = urllib.parse.urlsplit(href)
+    origin = urllib.parse.urlsplit(ORIGIN)
+    if (url.scheme, url.netloc) != (origin.scheme, origin.netloc):
+        raise ValueError("unexpected upload completion origin")
+    if not re.fullmatch(r"/api/fw/v1/lfs/up_[0-9A-Z]+/complete", url.path):
+        raise ValueError("invalid upload reservation")
+    identity = json.dumps([ORIGIN, url.path, o["oid"], o["size"], chunk], separators=(",", ":"))
+    directory = os.path.join(os.path.dirname(os.path.abspath(TOKEN_PATH)), "upload-parts")
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    return os.path.join(directory, hashlib.sha256(identity.encode()).hexdigest() + ".json")
+
+
+def save_parts(path, tags):
+    with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(path), delete=False) as tmp:
+        try:
+            json.dump(tags, tmp)
+            tmp.close()
+            os.replace(tmp.name, path)
+        finally:
+            if os.path.exists(tmp.name):
+                os.unlink(tmp.name)
+
+
+def multipart(o, full, token, href, header):
+    chunk = int(header["chunk_size"])
+    if chunk <= 0 or o["size"] != os.path.getsize(full):
+        raise ValueError("invalid part size or file changed")
+    count = (o["size"] + chunk - 1) // chunk
+    keys = sorted((k for k in header if k.isdigit()), key=int)
+    if not count or len(keys) != count or any(int(k) != n for n, k in enumerate(keys, 1)):
+        raise ValueError("incomplete multipart instructions")
+    path = upload_checkpoint(o, href, chunk)
+    try:
+        with open(path) as source:
+            tags = json.load(source)
+    except (FileNotFoundError, ValueError):
+        tags = {}
+    if not isinstance(tags, dict):
+        tags = {}
+    parts = []
+    for n, key in enumerate(keys, 1):
+        tag = tags.get(str(n))
+        if not isinstance(tag, str) or not tag.strip():
+            tag = put_part(header[key], full, (n - 1) * chunk, chunk)
+            if not tag:
+                raise ValueError("storage returned no part ETag")
+            tags[str(n)] = tag
+            save_parts(path, tags)
+        parts.append({"partNumber": n, "etag": tag})
+    if sha_of(full) != o["oid"]:
+        os.unlink(path)
+        raise ValueError("file changed during upload")
+    try:
+        call_json("POST", href, token, {"oid": o["oid"], "parts": parts}, LFS, LFS)
+    except ApiError as exc:
+        if exc.status in (400, 404, 422):
+            os.unlink(path)
+        raise
+    if os.path.exists(path):
+        os.unlink(path)
+
+
 def upload_object(o, full, token):
     act = (o.get("actions") or {}).get("upload")
-    if not act: return  # already stored for this repo
+    if not act:
+        if o.get("authenticated") is not True:
+            raise ValueError("hub did not confirm the stored object")
+        return
     href, header = act["href"], act.get("header") or {}
     if "chunk_size" in header:  # multipart: numbered part URLs, then the completion call
-        chunk = int(header["chunk_size"]); parts = []
-        for key in sorted(k for k in header if k.isdigit()):
-            n = int(key); parts.append({"partNumber": n, "etag": put_part(header[key], full, (n - 1) * chunk, chunk)})
-        call_json("POST", href, token, {"oid": o["oid"], "parts": parts}, LFS, LFS)
+        multipart(o, full, token, href, header)
     else:
         with open(full, "rb") as f: data = f.read()
         http("PUT", href, None, data, header)
     ver = (o.get("actions") or {}).get("verify")
-    if ver: call_json("POST", ver["href"], token, {"oid": o["oid"], "size": o["size"]}, LFS, LFS)
+    if ver:
+        if urllib.parse.urlsplit(ver["href"])[:2] != urllib.parse.urlsplit(ORIGIN)[:2]:
+            raise ValueError("unexpected upload verification origin")
+        call_json("POST", ver["href"], token, {"oid": o["oid"], "size": o["size"]}, LFS, LFS)
 
 def cmd_upload(a):
     token = need_token()
@@ -605,7 +689,13 @@ def cmd_upload(a):
             for rel, (oid, size, full) in lfs.items():
                 e = (by_oid.get(oid) or {}).get("error")
                 if e: print(f"fw upload: {rel} refused: {e.get('message', e)}", file=sys.stderr); return 1
+                if oid not in by_oid or by_oid[oid].get("size") != size:
+                    raise ValueError("missing or inconsistent upload reservation")
+            sent = set()
             for i, (rel, (oid, size, full)) in enumerate(lfs.items(), 1):
+                if oid in sent:
+                    continue
+                sent.add(oid)
                 print(f"  [{i}/{len(lfs)}] {rel} ({human(size)})"); upload_object(by_oid[oid], full, token)
         lines = [{"key": "header", "value": {"summary": a.message}}]
         for rel, full in regular:
@@ -616,6 +706,13 @@ def cmd_upload(a):
         res = json.loads(raw) if raw else {}
     except ApiError as e:
         print(f"fw upload: {e}", file=sys.stderr); return 1
+    except ValueError as exc:
+        print(f"fw upload failed: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, KeyboardInterrupt):
+        print("fw upload interrupted. Check repo status before retrying the same command. "
+              "Completed parts can resume while the reservation is active.", file=sys.stderr)
+        return 1
     print(f"committed {str(res.get('commitOid', ''))[:12]}. Every file is scanned before anyone can download it.")
     print(f"check progress: fw repo status {a.repo}")
     return 0
@@ -634,6 +731,11 @@ def cmd_repo_status(a):
 def main(argv=None):
     global ORIGIN
     ap = argparse.ArgumentParser(prog="fw"); sub = ap.add_subparsers(dest="cmd", required=True)
+    inspect = sub.add_parser("inspect", help="inspect local GGUF or Safetensors metadata offline")
+    inspect.add_argument("file")
+    appeal = sub.add_parser("appeal", help="check a removal appeal or file it with --file")
+    appeal.add_argument("repo_id", help="your removed repository ID (rp_...)")
+    appeal.add_argument("--file", help="UTF-8 text of the appeal")
     g = sub.add_parser("get", help="download and verify a model"); g.add_argument("manifest", help="model id, manifest URL or manifest path"); g.add_argument("--dir")
     v = sub.add_parser("verify", help="check a downloaded folder"); v.add_argument("dir"); v.add_argument("manifest", help="model id, manifest URL or manifest path")
     for p in (g, v): p.add_argument("--pubkey", default=DEFAULT_PUB); p.add_argument("--no-verify-sig", action="store_true")
@@ -658,6 +760,31 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if getattr(a, "origin", None): ORIGIN = a.origin.rstrip("/")
     MIRRORS.extend(u.rstrip("/") for u in getattr(a, "mirror", []) if u)
+    if a.cmd == "inspect":
+        from freeweights_cli.inspect_weights import inspect_file
+        try:
+            print(json.dumps(inspect_file(a.file), sort_keys=True))
+            return 0
+        except (ValueError, OSError, RecursionError) as e:
+            print(f"fw inspect: {e}", file=sys.stderr)
+            return 1
+    if a.cmd == "appeal":
+        if not re.fullmatch("rp_[0-9A-Za-z]+", a.repo_id):
+            ap.error("expected a repository ID from your account")
+        try:
+            body = None
+            if a.file:
+                with open(a.file, encoding="utf8") as f:
+                    note = f.read(5001)
+                if not note.strip() or len(note) > 5000:
+                    ap.error("an appeal needs 1 to 5000 characters")
+                body = {"body": note}
+            result = call_json("POST" if body else "GET", "/api/fw/v1/appeals/" + a.repo_id, need_token(), body)
+            print(json.dumps({k: result[k] for k in ("id", "status", "created_at", "updated_at")}))
+            return 0
+        except (ApiError, OSError, ValueError, KeyError) as e:
+            print(f"fw appeal: {e}", file=sys.stderr)
+            return 1
     if a.cmd == "repo": return {"create": cmd_repo_create, "status": cmd_repo_status}[a.repo_cmd](a)
     return {"login": cmd_login, "whoami": cmd_whoami, "upload": cmd_upload, "get": cmd_get, "verify": cmd_verify, "info": cmd_info, "search": cmd_search, "run": cmd_run}[a.cmd](a)
 
