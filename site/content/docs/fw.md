@@ -88,6 +88,8 @@ These need an `alt_` key with the `freeweights.write` scope. The Uploads guide h
 - `fw upload <folder> <handle>/<name> [--type model|dataset] [--message TEXT]` runs preupload, the LFS batch call, the file transfers (one request up to the hub's limit, parts above it) and one commit. It prints the hub's message and stops if a call is refused.
 - `fw repo status [<handle>/<name>]` lists your repos with their state and scan counts (clean, waiting, held, error) and any hold codes.
 
+For an interrupted multipart upload, check `fw repo status <handle>/<name>` first. If the commit did not arrive, repeat the upload command. The CLI reuses completed parts for the same file and reservation. Changed files and expired reservations start a new transfer.
+
 ## How it behaves {#behavior}
 
 1. Reads the manifest. If its bytes are not canonical JSON, it stops with REJECT.

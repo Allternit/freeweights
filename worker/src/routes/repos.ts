@@ -7,8 +7,8 @@ import { abortMultipart, r2Creds } from '../storage/presign';
 import {
   audit, caller, findRepo, fwErr, gate, isoIn, kindOf, newId, noScope, openCheck, readJson, repoUrl, validName, writableRepo,
 } from './repo-access';
-import { removeRepoPage, repoPageUrl } from '../pages/repo';
-import { renderCommunityIndex } from '../pages/community-index';
+import { repoPageUrl } from '../pages/repo';
+import { reconcilePages } from '../storage/promote';
 
 // Repo create / delete / move / settings (plan step 7, spec/parts/write-api.yaml "repos", accounts-v1.md 11).
 // At launch: public model and dataset repos under the caller's own handle. Org namespaces and app repos
@@ -129,11 +129,8 @@ export const deleteRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () 
   ]);
   // The page and the index are removed here: this batch already released the uploads, so the sweep (which keys its
   // page cleanup on uploads still counted) never sees this repo again.
-  ctx.waitUntil((async () => {
-    await removeRepoPage(env, repo);
-    await purge(env, repo.id, open || []);
-    await renderCommunityIndex(env);
-  })().catch(notePause));
+  ctx.waitUntil(reconcilePages(env, repo).catch(notePause));
+  ctx.waitUntil(purge(env, repo.id, open || []).catch(notePause));
   return authJson({});
 });
 
@@ -182,6 +179,7 @@ export const moveRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () =>
     if (/UNIQUE/i.test(String(e))) return fwErr(409, 'conflict', 'A repo with that name already exists.');
     throw e;
   }
+  ctx.waitUntil(reconcilePages(env, repo).catch(notePause));
   return authJson({ url: repoUrl(url.origin, kind, g.user.handle, to[1]) });
 });
 
