@@ -1,0 +1,138 @@
+{
+  "created_at": "2026-12-26T05:22:19Z",
+  "files": [
+    {
+      "lfs": false,
+      "path": ".gitattributes",
+      "sha256": "fb81514a88643ae2eaa6773f938e56f8112f515fa56de1d2594f22ebcf6bc54a",
+      "size": 1879
+    },
+    {
+      "lfs": false,
+      "path": "LICENSE",
+      "sha256": "56c6305bcec42b766e93e39d38cdce24f61588719afee085d86c0fa741c20a61",
+      "size": 11341
+    },
+    {
+      "lfs": false,
+      "path": "README.md",
+      "sha256": "e01701492a51378ea3c88edd3ab8cdc184c64a97c961806487d8ac882763d1ef",
+      "size": 16378
+    },
+    {
+      "lfs": false,
+      "path": "config.json",
+      "sha256": "f8306d1cbdb96398bb60968cc9077f50b6b398c1a3d8c4812493248249b6fe65",
+      "size": 1100
+    },
+    {
+      "lfs": false,
+      "path": "config_sentence_transformers.json",
+      "sha256": "244cb4214ab9584470453eb7ba4de778fd806f5d5c9b0360fc75a245024dafc5",
+      "size": 245
+    },
+    {
+      "lfs": false,
+      "path": "configuration_mistral_contrastive.py",
+      "sha256": "1e66800303b96941504458cb4704c9e658d7d9439795ae58810c538206d4b5b5",
+      "size": 3752
+    },
+    {
+      "lfs": false,
+      "path": "image_processing_mistral_contrastive.py",
+      "sha256": "a0a3f9da6d57882ee85efdec879272e693d066b1a715d577bdfa0ada270e5098",
+      "size": 4576
+    },
+    {
+      "lfs": false,
+      "path": "image_transforms.py",
+      "sha256": "b1c0e9097bd99bc61200b321c97d3154fb962a88f34d7a4f5a7028ef0230fd45",
+      "size": 7138
+    },
+    {
+      "lfs": true,
+      "path": "model.safetensors",
+      "sha256": "e1ce98fbbe92b6110f5ce54a6e3dcc80d045f0b85409c63fae2358eb36e00641",
+      "size": 2483290508
+    },
+    {
+      "lfs": false,
+      "path": "modeling_mistral_contrastive.py",
+      "sha256": "bfffb4d59837780fb2ba188c673549ba1bffa16d583c9e9a8692fd2d233457fe",
+      "size": 26522
+    },
+    {
+      "lfs": false,
+      "path": "modules.json",
+      "sha256": "186dcd16dbc5f9010cb7f41b972cfc0e3603f5677dc046ca74665b7101928db2",
+      "size": 132
+    },
+    {
+      "lfs": false,
+      "path": "preprocessor_config.json",
+      "sha256": "045023a7b8ed56ffe6d284223e0fcaf8920076e4d4157f588fb154d8d6c24ab4",
+      "size": 191
+    },
+    {
+      "lfs": false,
+      "path": "processing_mistral_contrastive.py",
+      "sha256": "1cff7ac300e0499c9448411250bb31faf490aa928a900d37d9cc49a649f2f93e",
+      "size": 3112
+    },
+    {
+      "lfs": false,
+      "path": "processor_config.json",
+      "sha256": "c82c4b5e15919f1aefed51ab8335e4644e115a6145e0679c63867ef996bdc912",
+      "size": 455
+    },
+    {
+      "lfs": false,
+      "path": "sentence_bert_config.json",
+      "sha256": "4e0bf9e708013c171ec22e343fbf3804f1e6ad8ec93ee06c4bba942fa68ed181",
+      "size": 473
+    },
+    {
+      "lfs": false,
+      "path": "special_tokens_map.json",
+      "sha256": "519458cfd4f17687d907ac4b50d8e2fc7aef5dd3b8e92ff340988b96539264af",
+      "size": 20938
+    },
+    {
+      "lfs": true,
+      "path": "tokenizer.json",
+      "sha256": "4cf03ba7a9f5527b5fb6f948b14d683a17a12e152ff9c7195aef3964b2e98471",
+      "size": 17078379
+    },
+    {
+      "lfs": false,
+      "path": "tokenizer_config.json",
+      "sha256": "a55e663ce45dd79e88cf0360c67d6c37735851b3b77b9cb149ee22615e80a98a",
+      "size": 21040
+    }
+  ],
+  "generator": "freeweights-manifest/0.1.0",
+  "id": "mistralai/Mistral-Multimodal-Embed-1B",
+  "license": {
+    "file_path": "LICENSE",
+    "file_sha256": "56c6305bcec42b766e93e39d38cdce24f61588719afee085d86c0fa741c20a61",
+    "id": "Apache-2.0",
+    "name": "Apache License 2.0",
+    "redistribution": "yes"
+  },
+  "schema_version": 0,
+  "section": "alt.freeweights.mistral",
+  "sources": [
+    {
+      "last_checked": "2026-12-26T05:22:19Z",
+      "priority": 100,
+      "type": "source",
+      "url": "https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B/resolve/bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff/"
+    }
+  ],
+  "upstream": {
+    "commit": "bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff",
+    "host": "huggingface.co",
+    "repo": "mistralai/Mistral-Multimodal-Embed-1B",
+    "url": "https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B/tree/bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff"
+  }
+}

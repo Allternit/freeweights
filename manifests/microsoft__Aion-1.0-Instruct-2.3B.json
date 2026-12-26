@@ -1,0 +1,108 @@
+{
+  "created_at": "2026-12-26T05:22:12Z",
+  "files": [
+    {
+      "lfs": false,
+      "path": ".eval_results/Aion-1.0-Instruct-2.3B.yaml",
+      "sha256": "34c9b30b9444ef25056621f48010b37865857da46414f4a5e5ba09a0c7c035ff",
+      "size": 893
+    },
+    {
+      "lfs": false,
+      "path": ".gitattributes",
+      "sha256": "31fcd4d7141fbe007a13a130a48489580f39c97ca15e1dfaead01a73cabe5e5e",
+      "size": 1612
+    },
+    {
+      "lfs": false,
+      "path": "LICENSE",
+      "sha256": "7df20dcdf9197e9945c14858d41c60f11b52b93e5b69e2b63416b874d598d322",
+      "size": 1074
+    },
+    {
+      "lfs": false,
+      "path": "README.md",
+      "sha256": "6b06c356f57f149323d0db7b6ea2fe7f20c504054c1cc1ef1af10b0d3030cea8",
+      "size": 9972
+    },
+    {
+      "lfs": false,
+      "path": "chat_template.jinja",
+      "sha256": "36f20c222f9f7cc374987623008542e7c4d63d3b9c35fd6b05518a04af35df03",
+      "size": 4286
+    },
+    {
+      "lfs": false,
+      "path": "config.json",
+      "sha256": "6bdb33ee26e507289104baf6b9b31a158de01c1d85a521f29bfdea344b4d6328",
+      "size": 1903
+    },
+    {
+      "lfs": false,
+      "path": "configuration_aion_instruct.py",
+      "sha256": "6f0cb6d9a8657d4ae2cb23f7f10038a88a0c15548081b4ee87cae49365e66736",
+      "size": 10226
+    },
+    {
+      "lfs": false,
+      "path": "generation_config.json",
+      "sha256": "9ffe7b71a299e181b03005a9143dafea3a374ef76365a18ad2c05fc229be263d",
+      "size": 252
+    },
+    {
+      "lfs": true,
+      "path": "images/aion_safety_bchart.png",
+      "sha256": "d3d7a3d022ad95f2e11e105307733b33ac83fc0b34b6062ad0acdb21fcaf5a22",
+      "size": 834462
+    },
+    {
+      "lfs": true,
+      "path": "model.safetensors",
+      "sha256": "6c779881b539d9074f356964ad3089459e9e837da7649d6f271859135256984e",
+      "size": 4577698688
+    },
+    {
+      "lfs": false,
+      "path": "modeling_aion_instruct.py",
+      "sha256": "af3d55bb93b0d9de4aee1baa1df10ab4b0633db5738b058e6272b9c4f5068353",
+      "size": 23955
+    },
+    {
+      "lfs": true,
+      "path": "tokenizer.json",
+      "sha256": "7ea8bdf68c3e7549a3fb4342523288ce628f6ab56a618f9a4dfb234a0b4d46a8",
+      "size": 15524476
+    },
+    {
+      "lfs": false,
+      "path": "tokenizer_config.json",
+      "sha256": "bd2681681a478d3fdd23b7fba09475e20f61d8de858ecef3db25f823960f386e",
+      "size": 341
+    }
+  ],
+  "generator": "freeweights-manifest/0.1.0",
+  "id": "microsoft/Aion-1.0-Instruct-2.3B",
+  "license": {
+    "file_path": "LICENSE",
+    "file_sha256": "7df20dcdf9197e9945c14858d41c60f11b52b93e5b69e2b63416b874d598d322",
+    "id": "MIT",
+    "name": "MIT License",
+    "redistribution": "yes"
+  },
+  "schema_version": 0,
+  "section": "alt.freeweights.text",
+  "sources": [
+    {
+      "last_checked": "2026-12-26T05:22:12Z",
+      "priority": 100,
+      "type": "source",
+      "url": "https://huggingface.co/microsoft/Aion-1.0-Instruct-2.3B/resolve/f0323e118c5b811e53e48601a887d40d00e4acf9/"
+    }
+  ],
+  "upstream": {
+    "commit": "f0323e118c5b811e53e48601a887d40d00e4acf9",
+    "host": "huggingface.co",
+    "repo": "microsoft/Aion-1.0-Instruct-2.3B",
+    "url": "https://huggingface.co/microsoft/Aion-1.0-Instruct-2.3B/tree/f0323e118c5b811e53e48601a887d40d00e4acf9"
+  }
+}
