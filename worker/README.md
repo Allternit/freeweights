@@ -104,3 +104,9 @@ After rollout verify a scanner poll, the R2 key and both public paths (`/alt.fre
 The Worker route table also handles the bare community path, trailing slash and explicit index. The three exact route declarations in `wrangler.toml` take precedence over a broader static bypass when active. Check deployed zone routes and Cloud Connector rewrites before rollout. Leave catalog, publisher, community detail and manifest routes intact. Confirm the bare URL redirects and the other two return HTML for GET and no body for HEAD. Each direct page request reads at most 201 public rows from ACC. An unavailable database returns an uncached 503 with a retry link. The scanner still maintains the R2 copy for connector traffic.
 
 To roll back the direct handler, first verify the R2 index and connector route, then remove only the three exact community routes through the approved release process.
+
+### Community page maintenance
+
+Owner moves and deletions schedule page reconciliation after the account database changes. The Worker rechecks the previous name for reuse, refreshes the current public page from the last served commit and rebuilds the index. The commit must belong to that repository. Private, deleted and unscanned heads do not generate pages. Object purge runs independently on deletion. The background work is best effort. Check Worker errors and both page paths after a storage outage, then rerun reconciliation with the previous repository row if needed. The dynamic listing reads the database directly.
+
+Run `node --test worker/test/community*.test.mjs` from the repository root with Node 24 or newer for isolated SQLite and simulated storage checks.
