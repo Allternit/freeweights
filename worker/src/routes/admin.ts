@@ -59,7 +59,7 @@ async function resolveReport(env: Env, id: string, b: Record<string, unknown>) {
   if (b.status !== 'actioned' && b.status !== 'rejected') return bad('status must be actioned or rejected.');
   if (b.resolution !== undefined && (typeof b.resolution !== 'string' || b.resolution.length > 2000)) return bad('resolution must be a string of at most 2000 characters.');
   const row = await env.ACC!.prepare(
-    "UPDATE reports SET status = ?2, resolution = ?3, updated_at = ?4 WHERE id = ?1 RETURNING id, created_at, target_type, target_id, reason_class, body, status, resolution")
+    "UPDATE reports SET status = ?2, resolution = ?3, updated_at = ?4 WHERE id = ?1 AND (target_id NOT LIKE 'appeal:%' OR status = 'open') RETURNING id, created_at, target_type, target_id, reason_class, body, status, resolution")
     .bind(id, b.status, (b.resolution as string | undefined) ?? null, ISO()).first<Record<string, string | null>>();
   if (!row) return notFound('No such report.');
   return authJson({ id: row.id, reporter: null, target_type: row.target_type, target_id: row.target_id, reason_class: row.reason_class, body: row.body, status: row.status, resolution: row.resolution, createdAt: row.created_at });
@@ -131,7 +131,7 @@ async function removeRepo(env: Env, id: string, b: Record<string, unknown>) {
         .bind(...chunk.flatMap((h) => [h, b.reason_class, id])));
     }
   }
-  if (typeof b.report_id === 'string') stmts.push(db.prepare("UPDATE reports SET status = 'actioned', resolution = ?2, updated_at = ?3 WHERE id = ?1 AND status = 'open'").bind(b.report_id, `removed: ${b.reason_class}`, now));
+  if (typeof b.report_id === 'string') stmts.push(db.prepare("UPDATE reports SET status = 'actioned', resolution = ?2, updated_at = ?3 WHERE id = ?1 AND status = 'open' AND target_id NOT LIKE 'appeal:%'").bind(b.report_id, `removed: ${b.reason_class}`, now));
   stmts.push(audit(env, 'repo.remove', 'repo', id, { reason_class: b.reason_class, blocklist: b.blocklist === true, purge: b.purge === true, report_id: b.report_id ?? null }));
   await db.batch(stmts);
 

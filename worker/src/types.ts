@@ -18,6 +18,10 @@ export interface Env {
   ACC?: D1Database;
   /** R2 "freeweights-private": private repo files. Served only through 5-minute presigned URLs. */
   PRIVATE?: R2Bucket;
+  /** Disabled by default. Private reads use separate, bucket-scoped read-only credentials. */
+  PRIVATE_REPOS?: string;
+  PRIVATE_READ_KEY_ID?: string;
+  PRIVATE_READ_SECRET?: string;
   /** R2 "freeweights-quarantine": new uploads until the scanner clears them. */
   QUARANTINE?: R2Bucket;
   /** Comma list of accepted Clerk issuers, e.g. "https://clerk.allternit.com,https://allternit.com/__clerk". */

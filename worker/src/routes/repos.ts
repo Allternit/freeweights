@@ -5,18 +5,18 @@ import { d1, notePause } from '../pause';
 import { releaseRepoStatements } from '../storage/quota';
 import { abortMultipart, r2Creds } from '../storage/presign';
 import {
-  audit, caller, findRepo, fwErr, gate, isoIn, kindOf, newId, noScope, openCheck, readJson, repoUrl, validName, writableRepo,
+  audit, caller, findRepo, fwErr, gate, isoIn, kindOf, newId, noScope, openCheck, privateLimit, readJson, repoUrl, validName, writableRepo,
 } from './repo-access';
-import { removeRepoPage, repoPageUrl } from '../pages/repo';
-import { renderCommunityIndex } from '../pages/community-index';
+import { repoPageUrl } from '../pages/repo';
+import { reconcilePages } from '../storage/promote';
 
 // Repo create / delete / move / settings (plan step 7, spec/parts/write-api.yaml "repos", accounts-v1.md 11).
 // At launch: public model and dataset repos under the caller's own handle. Org namespaces and app repos
-// answer 403 forbidden, private repos 402 perk_required. Hugging Face shapes, so `huggingface_hub`
+// answer 403 forbidden, private repos require a signed storage allowance. Hugging Face shapes, so `huggingface_hub`
 // create_repo / delete_repo / move_repo / update_repo_settings work with an alt_ key.
 
 const PERK = { perk: 'private_storage', plans_url: 'https://freeweights.allternit.com/plans/' };
-const perkRequired = () => fwErr(402, 'perk_required', 'Private repos are not offered yet. Create the repo as public.', PERK);
+const perkRequired = () => fwErr(402, 'perk_required', 'Visibility is fixed at creation. Use a new private repository for private files.', PERK);
 const orgsClosed = () => fwErr(403, 'forbidden', 'Org namespaces are not open for uploads yet. Use your own handle.');
 const appsClosed = () => fwErr(403, 'forbidden', 'App repos (spaces) are not open for uploads yet. Use a model or dataset repo.');
 const badRequest = (m: string) => fwErr(400, 'bad_request', m);
@@ -51,7 +51,16 @@ export const createRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () 
   const kind = kindOf(typeof b.type === 'string' ? b.type : null);
   if (!kind) return badRequest('type is model or dataset.');
   if (kind === 'app') return appsClosed();
-  if (wantsPrivate(b)) return perkRequired();
+  if (('private' in b && typeof b.private !== 'boolean') ||
+      ('visibility' in b && b.visibility !== 'private' && b.visibility !== 'public') ||
+      ('private' in b && 'visibility' in b && b.private !== (b.visibility === 'private'))) {
+    return badRequest('Choose one consistent repository visibility.');
+  }
+  const hidden = wantsPrivate(b);
+  if (hidden) {
+    const cap = await privateLimit(c, env, url.origin, ctx);
+    if (cap instanceof Response) return cap;
+  }
   const g = await gate(env, c, false);
   if (g instanceof Response) return g;
   const ns = g.user.handle;
@@ -63,7 +72,7 @@ export const createRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () 
   if (existing && !reusable(existing)) {
     // The Hub's 409 carries the repo url, and huggingface_hub's create_repo(exist_ok=True) reads it (KeyError 'url'
     // without it, so a second `hf upload` to the same repo failed). A removed name is not the caller's repo: no url.
-    if (existing.status === 'removed') return fwErr(409, 'conflict', 'This repo name is not available.');
+    if (existing.status === 'removed' || Boolean(existing.private) !== hidden) return fwErr(409, 'conflict', 'This repo name is not available.');
     return fwErr(409, 'conflict', 'You already have a repo with this name.', { url: repoUrl(url.origin, kind, ns, b.name as string) });
   }
   const closed = openCheck(g);
@@ -87,18 +96,47 @@ export const createRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () 
   try {
     await acc.batch([
       ...(existing ? [acc.prepare("DELETE FROM repos WHERE id = ?1 AND status = 'removed' AND removed_reason = 'owner'").bind(existing.id)] : []),
-      acc.prepare("INSERT INTO repos (id, kind, source, namespace, name, owner_user_id, license_id) VALUES (?1, ?2, 'community', ?3, ?4, ?5, ?6)")
-        .bind(id, kind, ns, b.name, c.userId, license),
+      acc.prepare("INSERT INTO repos (id, kind, source, namespace, name, owner_user_id, license_id, private) VALUES (?1, ?2, 'community', ?3, ?4, ?5, ?6, ?7)")
+        .bind(id, kind, ns, b.name, c.userId, license, hidden ? 1 : 0),
       acc.prepare('INSERT INTO storage_usage (owner_user_id) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM storage_usage WHERE owner_user_id = ?1)').bind(c.userId),
       acc.prepare("UPDATE storage_usage SET repos = repos + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE owner_user_id = ?1").bind(c.userId),
-      audit(env, c.userId, 'repo.create', id, { kind }),
+      // Recheck caps inside the transaction, including the new row in the repo count.
+      // An invalid action rolls back name reuse, the new repo and the usage increment.
+      acc.prepare(`INSERT INTO audit_log (actor_user_id, action, target_type, target_id, meta)
+        VALUES (?1, CASE WHEN
+          (SELECT COUNT(*) FROM repos WHERE owner_user_id=?1 AND status<>'removed')
+             <= (SELECT value FROM limits WHERE key='repos_per_user')
+          AND (SELECT COUNT(*) FROM audit_log WHERE actor_user_id=?1 AND action='repo.create' AND created_at>?4)
+             < (SELECT value FROM limits WHERE key='repo_creates_per_day')
+          AND EXISTS (SELECT 1 FROM users WHERE id=?1 AND handle=?5 COLLATE BINARY
+            AND status='active' AND rules_accepted_at IS NOT NULL
+            AND (staff=1 OR (SELECT value FROM limits WHERE key='uploads_open')=1))
+          THEN 'repo.create' END, 'repo', ?2, ?3)`)
+        .bind(c.userId, id, JSON.stringify({ kind }), since(86400), ns),
     ]);
   } catch (e) {
+    if (staleRepo(e)) return fwErr(403, 'forbidden', 'Account access or repository limits changed. Refresh and retry.');
+    if (hidden && /UNIQUE|namespace_reserved/i.test(String(e))) return fwErr(409, 'conflict', 'This repo name is not available.');
     if (/UNIQUE|namespace_reserved/i.test(String(e))) return fwErr(409, 'conflict', 'You already have a repo with this name.', { url: repoUrl(url.origin, kind, ns, b.name as string) });
     throw e;
   }
-  return authJson({ url: repoUrl(url.origin, kind, ns, b.name), name: `${ns}/${b.name}`, id });
+  return authJson({ url: repoUrl(url.origin, kind, ns, b.name), name: `${ns}/${b.name}`, id, private: hidden });
 });
+
+// D1 rolls back the whole batch on a constraint violation. The non-null audit action
+// guards every later statement, including name reuse, scan removal and quota release.
+function checkedMutation(env: Env, actor: string, repo: RepoRow, action: 'repo.move' | 'repo.delete', meta?: object) {
+  return env.ACC!.prepare(`INSERT INTO audit_log (actor_user_id, action, target_type, target_id, meta)
+    VALUES (?1, CASE WHEN EXISTS (
+      SELECT 1 FROM repos WHERE id=?2 AND owner_user_id=?1 AND source='community'
+        AND EXISTS (SELECT 1 FROM users WHERE id=?1 AND status='active')
+        AND status<>'removed' AND kind=?3 AND namespace=?4 COLLATE BINARY AND name=?5 COLLATE BINARY
+    ) THEN ?6 END, 'repo', ?2, ?7)`)
+    .bind(actor, repo.id, repo.kind, repo.namespace, repo.name, action, meta ? JSON.stringify(meta) : null);
+}
+
+const staleRepo = (e: unknown) => /NOT NULL constraint failed: audit_log\.action/i.test(String(e));
+const changedRepo = () => fwErr(409, 'conflict', 'The repo changed. Refresh your list and try again.');
 
 // ---- DELETE /api/repos/delete ---------------------------------------------------------------------------------
 // The repo row stays as status 'removed', removed_reason 'owner' (resolve answers 404), its bytes go back to
@@ -120,28 +158,30 @@ export const deleteRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () 
   const acc = env.ACC!;
   const { results: open } = await acc.prepare("SELECT r2_key, r2_upload_id FROM uploads WHERE repo_id = ?1 AND transfer = 'multipart' AND status = 'pending' AND r2_upload_id != '' LIMIT 20")
     .bind(repo.id).all<{ r2_key: string; r2_upload_id: string }>();
-  await acc.batch([
-    ...releaseRepoStatements(acc, repo.id),
-    acc.prepare("DELETE FROM scans WHERE repo_id = ?1 AND status IN ('queued', 'scanning')").bind(repo.id),
-    acc.prepare("UPDATE repos SET status = 'removed', removed_reason = 'owner', bytes = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1").bind(repo.id),
-    acc.prepare("UPDATE storage_usage SET repos = MAX(0, repos - 1), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE owner_user_id = ?1").bind(c.userId),
-    audit(env, c.userId, 'repo.delete', repo.id),
-  ]);
+  try {
+    await acc.batch([
+      checkedMutation(env, c.userId, repo, 'repo.delete'),
+      ...releaseRepoStatements(acc, repo.id),
+      acc.prepare("DELETE FROM scans WHERE repo_id = ?1 AND status IN ('queued', 'scanning')").bind(repo.id),
+      acc.prepare("UPDATE repos SET status = 'removed', removed_reason = 'owner', bytes = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1").bind(repo.id),
+      acc.prepare("UPDATE storage_usage SET repos = MAX(0, repos - 1), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE owner_user_id = ?1").bind(c.userId),
+    ]);
+  } catch (e) {
+    if (staleRepo(e)) return changedRepo();
+    throw e;
+  }
   // The page and the index are removed here: this batch already released the uploads, so the sweep (which keys its
   // page cleanup on uploads still counted) never sees this repo again.
-  ctx.waitUntil((async () => {
-    await removeRepoPage(env, repo);
-    await purge(env, repo.id, open || []);
-    await renderCommunityIndex(env);
-  })().catch(notePause));
+  ctx.waitUntil(reconcilePages(env, repo).catch(notePause));
+  ctx.waitUntil(purge(env, repo.id, open || []).catch(notePause));
   return authJson({});
 });
 
-/** Deletes a repo's objects (blobs, trees) from quarantine and the public bucket, and aborts open multiparts. */
+/** Deletes a repo's objects (blobs, trees) from all configured buckets, and aborts open multiparts. */
 export async function purge(env: Env, repoId: string, open: { r2_key: string; r2_upload_id: string }[] = []): Promise<void> {
   const creds = r2Creds(env);
   if (creds) await Promise.allSettled(open.map((u) => abortMultipart(creds, 'quarantine', u.r2_key, u.r2_upload_id)));
-  for (const bucket of [env.QUARANTINE, env.FW]) {
+  for (const bucket of [env.QUARANTINE, env.FW, env.PRIVATE]) {
     if (!bucket) continue;
     let cursor: string | undefined;
     for (let page = 0; page < 5; page++) {
@@ -174,14 +214,16 @@ export const moveRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () =>
   const acc = env.ACC!;
   try {
     await acc.batch([
+      checkedMutation(env, c.userId, repo, 'repo.move', { from: `${repo.namespace}/${repo.name}`, to: `${g.user.handle}/${to[1]}` }),
       ...(there && there.id !== repo.id ? [acc.prepare("DELETE FROM repos WHERE id = ?1 AND status = 'removed' AND removed_reason = 'owner'").bind(there.id)] : []),
       acc.prepare("UPDATE repos SET namespace = ?2, name = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1").bind(repo.id, g.user.handle, to[1]),
-      audit(env, c.userId, 'repo.move', repo.id, { from: `${repo.namespace}/${repo.name}`, to: `${g.user.handle}/${to[1]}` }),
     ]);
   } catch (e) {
+    if (staleRepo(e)) return changedRepo();
     if (/UNIQUE/i.test(String(e))) return fwErr(409, 'conflict', 'A repo with that name already exists.');
     throw e;
   }
+  ctx.waitUntil(reconcilePages(env, repo).catch(notePause));
   return authJson({ url: repoUrl(url.origin, kind, g.user.handle, to[1]) });
 });
 
@@ -199,6 +241,7 @@ export const repoSettingsRoute: Handler = ({ req, env, ctx, url }, m) => d1(asyn
   if (!b || typeof b !== 'object' || !['visibility', 'private', 'gated', 'discussionsDisabled'].some((k) => k in b)) {
     return badRequest('Send one of visibility, private, gated or discussionsDisabled.');
   }
+  if (repo.private && ('visibility' in b || 'private' in b)) return fwErr(409, 'conflict', 'Repository visibility is fixed at creation.');
   if (wantsPrivate(b)) return perkRequired();
   if ('visibility' in b && b.visibility !== 'public') return badRequest('visibility is public or private.');
   if ('gated' in b && b.gated !== false && b.gated !== null && b.gated !== 'false') return fwErr(501, 'not_implemented', 'Gated repos are not open yet.');
@@ -209,7 +252,7 @@ export const repoSettingsRoute: Handler = ({ req, env, ctx, url }, m) => d1(asyn
       audit(env, c.userId, 'repo.settings', repo.id, { discussionsDisabled: b.discussionsDisabled }),
     ]);
   }
-  return authJson({ private: false });
+  return authJson({ private: !!repo.private });
 });
 
 // ---- GET /api/fw/v1/repos ------------------------------------------------------------------------------------
@@ -222,7 +265,7 @@ export const repoSettingsRoute: Handler = ({ req, env, ctx, url }, m) => d1(asyn
 // which is what "scanning" or "held" is about. When nothing waits, the head commit's scans (all clean).
 
 const LIST_MAX = 200;
-interface ListRow { id: string; kind: RepoKind; namespace: string; name: string; status: RepoRow['status']; removed_reason: string | null; head_commit: string | null; bytes: number; created_at: string; updated_at: string }
+interface ListRow { private: number; id: string; kind: RepoKind; namespace: string; name: string; status: RepoRow['status']; removed_reason: string | null; head_commit: string | null; bytes: number; created_at: string; updated_at: string }
 interface ScanCountRow { repo_id: string; status: 'queued' | 'scanning' | 'clean' | 'held' | 'error'; findings: string | null; waiting: number }
 
 export const listMyReposRoute: Handler = ({ req, env, ctx, url }) => d1(async () => {
@@ -234,18 +277,25 @@ export const listMyReposRoute: Handler = ({ req, env, ctx, url }) => d1(async ()
   const k = url.searchParams.get('kind');
   if (k !== null && k !== 'model' && k !== 'dataset') return badRequest('kind is model or dataset.');
 
+  // A repository key survives moves, but cannot enumerate the rest of the account.
+  const full = c.scopes.includes('freeweights.read') || c.scopes.includes('freeweights.write');
+  const allowed = c.scopes.filter(x => x.startsWith('freeweights.repo:')).map(x => x.slice('freeweights.repo:'.length));
+  if (!full && !allowed.length) return noScope();
+  const scope = full ? null : JSON.stringify(allowed);
   const [repos, scans] = await db.batch([
-    db.prepare(`SELECT id, kind, namespace, name, status, removed_reason, head_commit, bytes, created_at, updated_at FROM repos
+    db.prepare(`SELECT id, kind, namespace, name, private, status, removed_reason, head_commit, bytes, created_at, updated_at FROM repos
       WHERE owner_user_id = ?1 AND source = 'community' AND kind IN ('model', 'dataset') AND (?2 IS NULL OR kind = ?2)
+        AND (?3 IS NULL OR id IN (SELECT value FROM json_each(?3)))
         AND NOT (status = 'removed' AND removed_reason IN ('owner', 'account_deleted'))
-      ORDER BY created_at DESC, id DESC LIMIT ${LIST_MAX}`).bind(c.userId, k),
+      ORDER BY created_at DESC, id DESC LIMIT ${LIST_MAX}`).bind(c.userId, k, scope),
     // waiting = 1 for a scan of a commit after the head, 0 for a scan of the head commit itself.
     db.prepare(`SELECT s.repo_id, s.status, s.findings,
         CASE WHEN s.commit_oid IS r.head_commit THEN 0 ELSE 1 END AS waiting
       FROM scans s JOIN repos r ON r.id = s.repo_id
       WHERE r.owner_user_id = ?1 AND r.source = 'community'
+        AND (?2 IS NULL OR r.id IN (SELECT value FROM json_each(?2)))
         AND (s.commit_oid IS r.head_commit
-          OR s.commit_oid IN (SELECT oid FROM commits WHERE repo_id = r.id AND rowid > COALESCE((SELECT rowid FROM commits WHERE oid = r.head_commit), 0)))`).bind(c.userId),
+          OR s.commit_oid IN (SELECT oid FROM commits WHERE repo_id = r.id AND rowid > COALESCE((SELECT rowid FROM commits WHERE oid = r.head_commit), 0)))`).bind(c.userId, scope),
   ]);
   const rows = (repos.results || []) as unknown as ListRow[];
   const byRepo = new Map<string, ScanCountRow[]>();
@@ -262,11 +312,11 @@ export const listMyReposRoute: Handler = ({ req, env, ctx, url }) => d1(async ()
       try { for (const f of JSON.parse(s.findings) as { code?: unknown }[]) if (typeof f?.code === 'string') codes.add(f.code); } catch { /* bad JSON: count only */ }
     }
     return {
-      id: r.id, type: r.kind, name: `${r.namespace}/${r.name}`, status: r.status, removed_reason: r.removed_reason,
+      id: r.id, type: r.kind, private: !!r.private, name: `${r.namespace}/${r.name}`, status: r.status, removed_reason: r.removed_reason,
       head_commit: r.head_commit, bytes: r.bytes, createdAt: r.created_at, updatedAt: r.updated_at,
       scans: { ...counts, held_codes: [...codes] },
       // The detail page exists once a commit has been served (rendered at promotion), and is deleted on removal.
-      page_url: r.head_commit && r.status !== 'removed' ? repoPageUrl(r) : null,
+      page_url: !r.private && r.head_commit && r.status !== 'removed' ? repoPageUrl(r) : null,
       source: 'community' as const, section: 'alt.freeweights.community' as const,
     };
   });

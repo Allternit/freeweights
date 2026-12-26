@@ -7,7 +7,7 @@ import {
   BASIC_MAX_BYTES, PART_BYTES, R2Error, UPLOAD_TTL_S, completeMultipart, createMultipart, lfsActionOk, lfsUploadObject,
   partCount, r2Creds, type LfsObjectReply,
 } from '../storage/presign';
-import { blobKey, caller, fwErr, gate, isoIn, kindOf, newId, writableRepo } from './repo-access';
+import { blobKey, caller, fwErr, gate, isoIn, kindOf, newId, privateLimit, writableRepo } from './repo-access';
 
 // Git LFS batch, multipart completion and verify (plan step 6, U3-U5; spec/accounts-v1.md 11.3).
 // Bytes never pass through the Worker: the batch reserves each new object's bytes (storage/quota.ts) and
@@ -44,6 +44,12 @@ export const lfsBatchRoute: Handler = ({ req, env, ctx, url }, m) => d1(async ()
   if (repo instanceof Response) return repo;
   const g = await gate(env, c, true);
   if (g instanceof Response) return g;
+  const expected = url.searchParams.get('private_repo');
+  if ((repo.private || expected !== null) && (!repo.private || expected !== repo.id)) {
+    return fwErr(404, 'repo_not_found', 'No matching private repository.');
+  }
+  const privateCap = repo.private ? await privateLimit(c, env, url.origin, ctx) : undefined;
+  if (privateCap instanceof Response) return privateCap;
   const creds = r2Creds(env);
   if (!creds || !env.QUARANTINE) return notConfigured();
 
@@ -94,7 +100,7 @@ export const lfsBatchRoute: Handler = ({ req, env, ctx, url }, m) => d1(async ()
       continue;
     }
     fresh.push({
-      id: newId('up_'), repoId: repo.id, userId: c.userId, oid: o.oid, size: o.size, transfer: multipart ? 'multipart' : 'basic',
+      id: newId('up_'), repoId: repo.id, userId: c.userId, privateCap, oid: o.oid, size: o.size, transfer: multipart ? 'multipart' : 'basic',
       key: blobKey(repo.id, o.oid), parts: multipart ? partCount(o.size, PART_BYTES) : null, expiresAt: isoIn(UPLOAD_TTL_S), multipart,
     });
   }

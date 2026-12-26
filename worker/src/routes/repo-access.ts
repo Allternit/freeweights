@@ -1,6 +1,7 @@
 import type { Caller, Env, LimitKey, RepoKind, RepoRow, UserRow } from '../types';
 import { authJson } from '../http';
-import { authenticate } from '../auth';
+import { privateAllowance } from '../storage/private';
+import { authenticate, withClaim } from '../auth';
 import { readLimits, type LimitsState } from '../storage/quota';
 
 // Shared by the upload routes (repos.ts, commit.ts, lfs.ts): error replies Hugging Face clients can read,
@@ -107,4 +108,13 @@ export async function writableRepo(env: Env, c: Caller, kind: RepoKind, ns: stri
 export function audit(env: Env, actor: string, action: string, targetId: string, meta?: Record<string, unknown>): D1PreparedStatement {
   return env.ACC!.prepare('INSERT INTO audit_log (actor_user_id, action, target_type, target_id, meta) VALUES (?1, ?2, ?3, ?4, ?5)')
     .bind(actor, action, 'repo', targetId, meta ? JSON.stringify(meta) : null);
+}
+
+/** A positive signed private allowance is mandatory even for staff and repo-scoped keys. */
+export async function privateLimit(c: Caller, env: Env, origin: string, ctx: ExecutionContext): Promise<number | Response> {
+  const denied = () => fwErr(402, 'perk_required', 'Private storage is unavailable for this account or deployment.', { perk: 'private_storage' });
+  if (env.PRIVATE_REPOS !== '1') return denied();
+  const verified = await withClaim(c, env, origin, ctx);
+  if (verified instanceof Response) return verified;
+  return privateAllowance(env, verified.claim) || denied();
 }

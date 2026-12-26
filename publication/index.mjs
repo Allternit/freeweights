@@ -56,6 +56,21 @@ export async function enqueue(db, seq) {
   if (end !== seq + results.length) throw new Error('Discovery journal gap');
   const valid = 'SELECT 1 FROM publication_state WHERE ready=1 AND seq=?';
   await db.batch([
+    // Track listed models separately, including variants. Ignore older history pages.
+    db.prepare(`INSERT INTO publication_revisions(id,sha,modified,seq)
+      SELECT json_extract(j.value,'$[0]') AS repo,json_extract(j.value,'$[1]'),
+             json_extract(j.value,'$[2]'),p.seq
+      FROM discovery_pages p,json_each(p.payload) j
+      WHERE p.seq>? AND p.seq<=? AND EXISTS (${valid})
+        AND 'listed:'||lower(repo) IN (SELECT key FROM publication_policy)
+        AND json_type(j.value,'$[2]')='integer'
+        AND length(json_extract(j.value,'$[1]'))=40
+        AND json_extract(j.value,'$[1]') NOT GLOB '*[^0-9a-f]*'
+      ON CONFLICT(id) DO UPDATE SET id=excluded.id,sha=excluded.sha,
+        modified=excluded.modified,seq=excluded.seq
+      WHERE excluded.modified>publication_revisions.modified OR
+        (excluded.modified=publication_revisions.modified AND excluded.seq>publication_revisions.seq
+         AND excluded.sha<>publication_revisions.sha)`).bind(seq,end,seq),
     db.prepare(`INSERT INTO publication_jobs(id,sha,modified,due)
       SELECT json_extract(j.value,'$[0]') AS repo,json_extract(j.value,'$[1]'),
              json_extract(j.value,'$[2]'),0
@@ -63,7 +78,9 @@ export async function enqueue(db, seq) {
       WHERE p.seq>? AND p.seq<=? AND EXISTS (${valid})
         AND json_extract(j.value,'$[5]')=0
         AND 'listed:'||lower(repo) NOT IN (SELECT key FROM publication_policy)
-        AND 'lab:'||lower(substr(repo,1,instr(repo,'/')-1)) IN (SELECT key FROM publication_policy)
+        AND ('lab:'||lower(substr(repo,1,instr(repo,'/')-1)) IN (SELECT key FROM publication_policy)
+          OR 'reviewed:'||lower(repo)||'@'||json_extract(j.value,'$[1]') IN (SELECT key FROM publication_policy)
+          OR repo COLLATE NOCASE IN (SELECT id FROM publication_links))
       ON CONFLICT(id) DO UPDATE SET sha=excluded.sha,modified=excluded.modified,due=0,reason=NULL
       WHERE excluded.modified>publication_jobs.modified AND excluded.sha<>publication_jobs.sha`).bind(seq,end,seq),
     db.prepare('UPDATE publication_state SET seq=? WHERE seq=? AND ready=1').bind(end,seq),
@@ -77,6 +94,10 @@ async function blocked(db, keys) {
 
 async function review(db, job, now, get) {
   if (!ID.test(job.id) || job.id.includes('..') || !SHA.test(job.sha)) return 'invalid';
+  const lab = 'lab:' + job.id.split('/')[0].toLowerCase();
+  const exact = 'reviewed:' + job.id.toLowerCase() + '@' + job.sha;
+  const trusted = await db.prepare('SELECT 1 FROM publication_policy WHERE key=?').bind(lab).first();
+  if (!trusted && !await db.prepare('SELECT 1 FROM publication_policy WHERE key=?').bind(exact).first()) return 'publisher';
   const key = 'id:' + await digest(job.id.toLowerCase());
   if (await blocked(db,[key])) return 'existing or held';
   const options = () => ({redirect:'error', signal:AbortSignal.timeout(12000),
@@ -86,6 +107,8 @@ async function review(db, job, now, get) {
   if (!response.ok) throw new Error('Metadata HTTP ' + response.status);
   const row = await response.json();
   if (row.sha !== job.sha) return 'superseded';
+  // Outside the lab list, an exact review still needs the normal T1 or tag-based T2 threshold.
+  if (!trusted && !(row.downloads >= 1000 || row.likes >= 200)) return 'tier';
   const result = classify(row,job,now);
   if (typeof result === 'string') return result;
   const fingerprint = await digest(result.hashes.join(','));
@@ -95,6 +118,12 @@ async function review(db, job, now, get) {
   if ([401,403,404,410].includes(card.status)) return 'card unavailable';
   if (!card.ok) throw new Error('Card HTTP ' + card.status);
   const bytes = await card.arrayBuffer();
+  const problem = cardProblem(bytes);
+  if (problem) return problem;
+  return {...result,fingerprint,key};
+}
+
+export function cardProblem(bytes) {
   if (bytes.byteLength <= 500 || bytes.byteLength > 131072) return 'card size';
   const text = new TextDecoder().decode(bytes);
   const flag = HOLD.exec(text);
@@ -104,7 +133,7 @@ async function review(db, job, now, get) {
     return 'card review' + (rule ? ': '+rule : '');
   }
   if (CARD_DERIVATIVE.test(text)) return 'card lineage';
-  return {...result,fingerprint,key};
+  return null;
 }
 
 export async function publish(db, now, get=fetch) {
@@ -136,7 +165,9 @@ export async function publish(db, now, get=fetch) {
           WHERE other.fingerprint=excluded.fingerprint AND other.id<>excluded.id)`)
       .bind(result.license,result.task,now,result.fingerprint,JSON.stringify(result.hashes),result.key,job.id,job.sha));
   } else {
-    ops.push(db.prepare('DELETE FROM publication_links WHERE id=? AND sha=?').bind(job.id,job.sha));
+    // Release superseded fingerprints only while this failed job is still current.
+    ops.push(db.prepare(`DELETE FROM publication_links WHERE id=? AND EXISTS
+      (SELECT 1 FROM publication_jobs WHERE id=? AND sha=?)`).bind(job.id,job.id,job.sha));
   }
   ops.push(db.prepare('UPDATE publication_jobs SET due=?,reason=? WHERE id=? AND sha=?')
     .bind(passed ? now+24*HOUR : Number.MAX_SAFE_INTEGER,passed ? 'checked' : result,job.id,job.sha));

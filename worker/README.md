@@ -104,3 +104,25 @@ After rollout verify a scanner poll, the R2 key and both public paths (`/alt.fre
 The Worker route table also handles the bare community path, trailing slash and explicit index. The three exact route declarations in `wrangler.toml` take precedence over a broader static bypass when active. Check deployed zone routes and Cloud Connector rewrites before rollout. Leave catalog, publisher, community detail and manifest routes intact. Confirm the bare URL redirects and the other two return HTML for GET and no body for HEAD. Each direct page request reads at most 201 public rows from ACC. An unavailable database returns an uncached 503 with a retry link. The scanner still maintains the R2 copy for connector traffic.
 
 To roll back the direct handler, first verify the R2 index and connector route, then remove only the three exact community routes through the approved release process.
+
+### Community page maintenance
+
+Owner moves and deletions schedule page reconciliation after the account database changes. The Worker rechecks the previous name for reuse, refreshes the current public page from the last served commit and rebuilds the index. The commit must belong to that repository. Private, deleted and unscanned heads do not generate pages. Object purge runs independently on deletion. The background work is best effort. Check Worker errors and both page paths after a storage outage, then rerun reconciliation with the previous repository row if needed. The dynamic listing reads the database directly.
+
+Run `node --test worker/test/community*.test.mjs` from the repository root with Node 24 or newer for isolated SQLite and simulated storage checks.
+
+### Repository appeals and storage visibility
+
+A signed-in owner with write scope can POST a written explanation to `/api/fw/v1/appeals/{repo_id}`. GET requires account read or write access. The route uses the current repo.remove audit event and a 30-day window. Owner deletions, deleted accounts and CSAM removals are excluded. The report target is reserved as `appeal:<repo_id>:<audit_id>`. Repeat submissions return the existing receipt. Admin notes and appeal content stay out of the status response.
+
+Assign an independent reviewer in the reports queue. Check the removal event, answer within 14 days and close the report. Restoration is a separate operator action subject to the scanner and takedown policy. The shared admin credential cannot establish reviewer independence by itself.
+
+Repository-scoped keys see only their named repository IDs and associated scan counts. Account storage reports the unused account cap after public, private and quarantined bytes. The service cap and upload switch still apply. A signed add-on allocation alone cannot enable private repositories or authorize billing.
+
+### Private repository rollout
+
+Leave `PRIVATE_REPOS` unset until isolation and quota checks pass in a disposable environment. Verify that `PRIVATE` points to `freeweights-private` with no public access, separate from FW and QUARANTINE. Configure `PRIVATE_READ_KEY_ID` and `PRIVATE_READ_SECRET` as secrets for a separate read-only credential restricted to this bucket. Keep all presigned URLs out of logs.
+
+Setting `PRIVATE_REPOS=1` enables creation and uploads for active owners with a positive verified allocation from `perks.private_storage_bytes` and `addon_bytes.private`. Check wrong-account, wrong-scope, pending scan, blocked file, concurrent reservations, removal and purge behavior before production approval. Disabling the flag stops new writes. Existing owner downloads continue while the reader is configured. Issued links can work for up to five minutes.
+
+Apply `migrations-accounts/0004_repo_purges.sql` to the accounts database before the Worker update. It queues new owner and account deletions by repository ID, independently of name reuse. The scanner revisits storage after two hours to catch delayed uploads and interrupted cleanup. Each poll claims at most one due repository and retries in five minutes until both listings are empty. Monitor overdue rows in `repo_purges` and check bucket access on repeated warnings. Retain quarantine lifecycle rules for abandoned multipart uploads. Historical deletions require a separate inventory.
