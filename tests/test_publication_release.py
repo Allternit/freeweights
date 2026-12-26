@@ -69,6 +69,7 @@ class Release(unittest.TestCase):
         pub.unlink()
         env = dict(PATH=os.environ["PATH"], HOME=str(tmp), PYTHONPATH=str(tmp) + os.pathsep + str(repo / "scripts"),
                    PYTHONDONTWRITEBYTECODE="1", FREEWEIGHTS_PRIVATE_BLOCKLIST=str(tmp / "empty.json"))
+        (tmp / "empty.json").write_text('{"schema_version":0,"entries":[]}')
         def invoke(*cmd, fail=False):
             proc = subprocess.run(cmd, env=env, cwd=repo, capture_output=True, text=True, timeout=60)
             self.assertEqual(proc.returncode != 0, fail, proc.stdout + proc.stderr)
@@ -97,8 +98,10 @@ def no_network(event, args):
 sys.addaudithook(no_network)
 def local(req, **kwargs):
     url = req.full_url
-    if '/api/models/ExampleLab/Model/revision/' in url:
+    if '/api/models/ExampleLab/Model/revision/' in url or url.endswith('/api/models/ExampleLab/Model?blobs=true'):
         data = pathlib.Path(__file__).with_name('metadata.json').read_bytes()
+    elif url.endswith(('/ledger/registry-head.json', '/ledger/registry-head.json.minisig')):
+        data = (pathlib.Path('ledger') / url.rsplit('/', 1)[1]).read_bytes()
     elif url.endswith('/README.md'):
         data = b'x'*2000
     elif url.endswith('/model.safetensors') and req.has_header('Range'):
@@ -113,7 +116,11 @@ urllib.request.urlopen = local
         link = dict(id=rid, sha=sha, task="text-generation", modified=1000, license="apache-2.0",
                     fingerprint=hashlib.sha256(("b"*64).encode()).hexdigest())
         reader = tmp / "journal"
-        reader.write_text("#!/bin/sh\necho '" + json.dumps([dict(success=True, results=[link])]) + "'\n")
+        reader.write_text("""#!/bin/sh
+case "$*" in
+  *last_tick*) echo '[{"success":true,"results":[{"ready":1,"lag":0,"last_tick":'$(date +%s)'000}]}]'; exit 0 ;;
+esac
+""" + "echo '" + json.dumps([dict(success=True, results=[link])]) + "'\n")
         reader.chmod(0o700)
         cmd = [sys.executable, "scripts/publication_release.py", "daily-20261215", "--cloud-journal", str(reader)]
         pins = json.loads(invoke(*cmd))
@@ -121,9 +128,9 @@ urllib.request.urlopen = local
         self.assertIn("selection has changed", invoke(*cmd, "--approve", "0"*64, "--key", key, fail=True))
         self.assertEqual(invoke("git", "status", "--porcelain"), "")
         if hold:
-            # The third D1 read follows assembly, immediately before signing.
+            # The D1 link read follows assembly, immediately before signing.
             reader.write_text(reader.read_text().replace("#!/bin/sh\n", """#!/bin/sh
-if test -f manifests/ExampleLab__Model.json; then
+if test -f manifests/ExampleLab__Model.json && echo "$*" | grep -q publication_links; then
     echo '[{"success":true,"results":[]}]'
     exit 0
 fi

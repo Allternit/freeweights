@@ -19,6 +19,11 @@ class MirrorOrder(unittest.TestCase):
         self.assertEqual(urls[2:], ["https://freeweights.example/org/model/resolve/x/",
                                     "https://huggingface.co/org/model/resolve/x/"])
 
+    def test_dataset_namespace(self):
+        cli.MIRRORS.append("https://hub.example")
+        m = dict(id="org/data", section="alt.freeweights.datasets", sources=[])
+        self.assertEqual(cli.sources_of(m)[0]["url"], "https://hub.example/datasets/org/data/resolve/main/")
+
     def test_no_mirror_keeps_manifest_order(self):
         m = {"id": "o/m", "sources": [{"priority": 2, "url": "b/"}, {"priority": 1, "url": "a/"}]}
         self.assertEqual([s["url"] for s in cli.sources_of(m)], ["a/", "b/"])

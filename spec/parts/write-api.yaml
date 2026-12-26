@@ -1257,6 +1257,31 @@ paths:
       operationId: deleteEndpoint
       responses:
         '200': {description: Deleted.}
+  /api/fw/v1/appeals/{repo_id}:
+    parameters:
+      - {in: path, name: repo_id, required: true, schema: {type: string, pattern: '^rp_[0-9A-Za-z]+$'}}
+    get:
+      operationId: getRemovalAppeal
+      summary: Read the owner's current removal appeal status
+      responses:
+        '200': {description: Appeal receipt with id, status, created_at and updated_at}
+        '404': {description: No accessible appeal}
+    post:
+      operationId: submitRemovalAppeal
+      summary: Submit a written owner appeal once per eligible removal within 30 days
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: {type: string, minLength: 1, maxLength: 5000}
+      responses:
+        '200': {description: New or existing appeal receipt}
+        '404': {description: No eligible removal}
+        '409': {description: Closed window or changed decision}
   /api/fw/v1/reports:
     post:
       tags: [allternit]

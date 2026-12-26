@@ -28,7 +28,7 @@ const listOf = (v: string | null) => (v ? v.split(',').map((x) => x.trim().toLow
 // Parameter count: the catalog's own, else the one read from the model name (facets overlay).
 const paramsOf = (r: CatalogRow): number => Number(r.params) || FACETS[r.id]?.[4] || 0;
 
-async function search(env: Env, url: URL): Promise<Response> {
+async function search(env: Env, url: URL, kind: "model" | "dataset" = "model"): Promise<Response> {
   const q = url.searchParams;
   const needle = (q.get('search') || '').toLowerCase();
   const maxSize = q.get('max_size') ? Number(q.get('max_size')) : null;
@@ -40,7 +40,7 @@ async function search(env: Env, url: URL): Promise<Response> {
   // base models first, then fine-tunes, then quants and adapters. Order is never for sale.
   const sort = q.get('sort') || (needle ? 'rank' : 'added');
   const removed = await takenDownIds(env); // taken down since this bundle was built
-  let rows = (sort === 'downloads' ? CATALOG.models : ordered(sort)).filter((r) => !removed.has(r.id) &&
+  let rows = (sort === 'downloads' ? CATALOG.models : ordered(sort)).filter((r) => !removed.has(r.id) && (kind !== "dataset" || r.kind === kind) &&
     (!needle || r.id.toLowerCase().includes(needle) || r.display_name.toLowerCase().includes(needle)) &&
     (!q.get('section') || r.section === q.get('section')) &&
     (!q.get('author') || r.id.split('/')[0].toLowerCase() === q.get('author')!.toLowerCase()) &&
@@ -58,11 +58,11 @@ async function search(env: Env, url: URL): Promise<Response> {
     // total_size 0 = unknown (gated link-only rows have no file listing), so a size filter never matches them.
     (maxSize === null || (r.total_size > 0 && r.total_size <= maxSize)));
   // Sorting by downloads needs every total; any other sort reads totals for the page only.
-  let totals = sort === 'downloads' ? await allTotals(env, 'model') : new Map<string, number>();
+  let totals = sort === 'downloads' ? await allTotals(env, kind) : new Map<string, number>();
   const dl = (r: CatalogRow) => totals.get(r.id) ?? 0;
   if (sort === 'downloads') rows = rows.sort((a, b) => dl(b) - dl(a) || a.id.localeCompare(b.id));
   const page = rows.slice(offset, offset + limit);
-  if (sort !== 'downloads') totals = await totalsFor(env, 'model', page.map((r) => r.id));
+  if (sort !== 'downloads') totals = await totalsFor(env, kind, page.map((r) => r.id));
   const headers: Record<string, string> = {};
   if (offset + limit < rows.length) {
     const next = new URL(url); next.searchParams.set('cursor', String(offset + limit));
@@ -92,4 +92,5 @@ function ordered(sort: string): CatalogRow[] {
   return rows;
 }
 
+export const datasetsRoute: Handler = ({ env, url }) => d1(() => search(env, url, 'dataset'));
 export const modelsRoute: Handler = ({ env, url }) => d1(() => search(env, url));

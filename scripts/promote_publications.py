@@ -24,6 +24,15 @@ ORDER BY l.id
 """
 
 
+def health(wrangler):
+    # A collector tick is one minute. The publisher consumes up to four pages per tick.
+    rows = query_rows(wrangler, """SELECT ready,version-seq AS lag,last_tick
+        FROM publication_state JOIN discovery_state USING(id) WHERE id=1""")
+    if (len(rows) != 1 or rows[0]["ready"] != 1 or not 0 <= rows[0]["lag"] <= 4
+            or not -60000 <= time.time()*1000 - rows[0]["last_tick"] <= 15*60000):
+        raise ValueError("publication disabled, stale or behind discovery")
+
+
 def active(wrangler):
     now = int(time.time() * 1000)
     return query_rows(wrangler, ACTIVE.format(now=now, since=now-24*3600000))
@@ -33,7 +42,7 @@ def matches(record, link):
     hashes = set()
     for f in record["siblings"]:
         path = f["rfilename"].lower()
-        if path.endswith(daily.formats.WEIGHT_EXT + (".pickle",)):
+        if path.endswith(daily.formats.WEIGHT_EXT + daily.formats.PICKLE_EXT):
             digest = (f.get("lfs") or {}).get("sha256", "")
             if not path.endswith(".safetensors") or not re.fullmatch("[0-9a-f]{64}", digest):
                 return False
@@ -41,15 +50,32 @@ def matches(record, link):
     return bool(hashes) and hashlib.sha256(",".join(sorted(hashes)).encode()).hexdigest() == link["fingerprint"]
 
 
+def reviewed_publications():
+    """Exact upstream exceptions to lab membership, never to safety or license policy."""
+    entries = daily.read(daily.ROOT / "policy/reviewed-publications.json")
+    if not isinstance(entries, list):
+        raise ValueError("expected a reviewed publication list")
+    approved = {}
+    for entry in entries:
+        rid, sha = entry["id"], entry["sha"]
+        if (not daily.ID.fullmatch(rid) or ".." in rid or not daily.SHA.fullmatch(sha)
+                or rid.lower() in approved):
+            raise ValueError("invalid or duplicate reviewed publication")
+        approved[rid.lower()] = sha
+    return approved
+
+
 def select(links, client, name):
     known, pins = daily.baseline()
     watch = daily.inclusion.watch_list()
+    reviewed = reviewed_publications()
     state = {"queue": {}}
     evidence = {}
     for link in links:
         rid, sha = link["id"], link["sha"]
         key = rid.lower()
-        if (key in known or key in pins or key.split("/")[0] not in watch
+        if (key in known or key in pins
+                or (key.split("/")[0] not in watch and reviewed.get(key) != sha)
                 or not daily.ID.fullmatch(rid) or ".." in rid or not daily.SHA.fullmatch(sha)
                 or daily.blocklist.match(rid)):
             continue
