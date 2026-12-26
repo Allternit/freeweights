@@ -36,3 +36,7 @@ git apply --check "$private_dir/revision.patch"
 ```
 
 Review both outputs. The patch replaces exactly one original batch row and retains its wave. It leaves the working tree and signed release untouched. Only permissive base models with hashed Safetensors weights and stable policy fields qualify. Ambiguous sources, manual audits, changed lineage and incomplete weight evidence require separate investigation. Never append the same ID to an additions batch. Recheck holds, file safety and duplicates before approving any replacement. Regenerate history and verify the published search commit after release.
+
+### Stage a reviewed replacement
+
+After explicit approval of the revision evidence, use a clean disposable checkout on the live registry. Run `python3.11 scripts/stage_revision.py "$repo" "$old_sha" "$new_sha" --cloud-journal "$wrangler" --approve "$approval_digest"`. Use the revision digest from review_revision.py. It binds the original manifest, both commits, policy fields, weight fingerprint and changed paths. The tool rechecks holds on old and new weights, refuses an existing replacement fingerprint, requires fresh publisher approval outside the watchlist and applies the regenerated patch to one original batch. It leaves the index, signed files and deployed catalog unchanged. Recheck header safety and obtain separate release approval before building and signing. Never send this digest to the additions signer.

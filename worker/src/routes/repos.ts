@@ -232,18 +232,25 @@ export const listMyReposRoute: Handler = ({ req, env, ctx, url }) => d1(async ()
   const k = url.searchParams.get('kind');
   if (k !== null && k !== 'model' && k !== 'dataset') return badRequest('kind is model or dataset.');
 
+  // A repository key survives moves, but cannot enumerate the rest of the account.
+  const full = c.scopes.includes('freeweights.read') || c.scopes.includes('freeweights.write');
+  const allowed = c.scopes.filter(x => x.startsWith('freeweights.repo:')).map(x => x.slice('freeweights.repo:'.length));
+  if (!full && !allowed.length) return noScope();
+  const scope = full ? null : JSON.stringify(allowed);
   const [repos, scans] = await db.batch([
     db.prepare(`SELECT id, kind, namespace, name, status, removed_reason, head_commit, bytes, created_at, updated_at FROM repos
       WHERE owner_user_id = ?1 AND source = 'community' AND kind IN ('model', 'dataset') AND (?2 IS NULL OR kind = ?2)
+        AND (?3 IS NULL OR id IN (SELECT value FROM json_each(?3)))
         AND NOT (status = 'removed' AND removed_reason IN ('owner', 'account_deleted'))
-      ORDER BY created_at DESC, id DESC LIMIT ${LIST_MAX}`).bind(c.userId, k),
+      ORDER BY created_at DESC, id DESC LIMIT ${LIST_MAX}`).bind(c.userId, k, scope),
     // waiting = 1 for a scan of a commit after the head, 0 for a scan of the head commit itself.
     db.prepare(`SELECT s.repo_id, s.status, s.findings,
         CASE WHEN s.commit_oid IS r.head_commit THEN 0 ELSE 1 END AS waiting
       FROM scans s JOIN repos r ON r.id = s.repo_id
       WHERE r.owner_user_id = ?1 AND r.source = 'community'
+        AND (?2 IS NULL OR r.id IN (SELECT value FROM json_each(?2)))
         AND (s.commit_oid IS r.head_commit
-          OR s.commit_oid IN (SELECT oid FROM commits WHERE repo_id = r.id AND rowid > COALESCE((SELECT rowid FROM commits WHERE oid = r.head_commit), 0)))`).bind(c.userId),
+          OR s.commit_oid IN (SELECT oid FROM commits WHERE repo_id = r.id AND rowid > COALESCE((SELECT rowid FROM commits WHERE oid = r.head_commit), 0)))`).bind(c.userId, scope),
   ]);
   const rows = (repos.results || []) as unknown as ListRow[];
   const byRepo = new Map<string, ScanCountRow[]>();

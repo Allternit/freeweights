@@ -68,14 +68,30 @@ def file_ok(path, f): return os.path.isfile(path) and os.path.getsize(path) == f
 def download(url, part, size):
     have = os.path.getsize(part) if os.path.exists(part) else 0
     if have > size: os.remove(part); have = 0
+    if size == 0:
+        with open(part, "wb"):
+            pass
+        return
     if have == size: return
     hdr = dict(UA)
     if have: hdr["Range"] = f"bytes={have}-"
     with urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=60) as r:
-        if have and r.status != 206: have = 0  # server ignored Range; restart
+        if r.status == 206:
+            expected = f"bytes {have}-{size-1}/{size}"
+            if r.headers.get("Content-Range") != expected:
+                raise OSError("source returned an unexpected byte range")
+        elif r.status == 200:
+            have = 0
+        else:
+            raise OSError("unexpected source response")
+        length = r.headers.get("Content-Length")
+        if length is not None and (not length.isdecimal() or int(length) != size - have):
+            raise OSError("source size disagrees with manifest")
         with open(part, "ab" if have else "wb") as out:
             done = have
             while c := r.read(1 << 20):
+                if done + len(c) > size:
+                    raise OSError("source exceeded the signed size")
                 out.write(c); done += len(c)
                 print(f"\r  {done * 100 // max(size, 1):3d}% {done}/{size}", end="", flush=True)
     print()
@@ -84,11 +100,12 @@ def sources_of(m):
     own = sorted((s for s in m["sources"] if s.get("url")), key=lambda s: (s["priority"], s["url"]))
     commit = (m.get("upstream") or {}).get("commit")
     extra = []
+    prefix = "datasets/" if m.get("section") == "alt.freeweights.datasets" else ""
     for base in MIRRORS:
         # A mirror may not keep the publisher's commit ids (re-uploads make new ones), so try the pinned
         # commit first and then main; the sha256 check decides either way.
         for rev in ([commit] if commit else []) + ["main"]:
-            extra.append({"type": "mirror", "priority": -1, "url": f"{base}/{m['id']}/resolve/{rev}/"})
+            extra.append({"type": "mirror", "priority": -1, "url": f"{base}/{prefix}{m['id']}/resolve/{rev}/"})
     return extra + own
 
 def cmd_get(a):
@@ -714,6 +731,11 @@ def cmd_repo_status(a):
 def main(argv=None):
     global ORIGIN
     ap = argparse.ArgumentParser(prog="fw"); sub = ap.add_subparsers(dest="cmd", required=True)
+    inspect = sub.add_parser("inspect", help="inspect local GGUF or Safetensors metadata offline")
+    inspect.add_argument("file")
+    appeal = sub.add_parser("appeal", help="check a removal appeal or file it with --file")
+    appeal.add_argument("repo_id", help="your removed repository ID (rp_...)")
+    appeal.add_argument("--file", help="UTF-8 text of the appeal")
     g = sub.add_parser("get", help="download and verify a model"); g.add_argument("manifest", help="model id, manifest URL or manifest path"); g.add_argument("--dir")
     v = sub.add_parser("verify", help="check a downloaded folder"); v.add_argument("dir"); v.add_argument("manifest", help="model id, manifest URL or manifest path")
     for p in (g, v): p.add_argument("--pubkey", default=DEFAULT_PUB); p.add_argument("--no-verify-sig", action="store_true")
@@ -738,6 +760,31 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if getattr(a, "origin", None): ORIGIN = a.origin.rstrip("/")
     MIRRORS.extend(u.rstrip("/") for u in getattr(a, "mirror", []) if u)
+    if a.cmd == "inspect":
+        from freeweights_cli.inspect_weights import inspect_file
+        try:
+            print(json.dumps(inspect_file(a.file), sort_keys=True))
+            return 0
+        except (ValueError, OSError, RecursionError) as e:
+            print(f"fw inspect: {e}", file=sys.stderr)
+            return 1
+    if a.cmd == "appeal":
+        if not re.fullmatch("rp_[0-9A-Za-z]+", a.repo_id):
+            ap.error("expected a repository ID from your account")
+        try:
+            body = None
+            if a.file:
+                with open(a.file, encoding="utf8") as f:
+                    note = f.read(5001)
+                if not note.strip() or len(note) > 5000:
+                    ap.error("an appeal needs 1 to 5000 characters")
+                body = {"body": note}
+            result = call_json("POST" if body else "GET", "/api/fw/v1/appeals/" + a.repo_id, need_token(), body)
+            print(json.dumps({k: result[k] for k in ("id", "status", "created_at", "updated_at")}))
+            return 0
+        except (ApiError, OSError, ValueError, KeyError) as e:
+            print(f"fw appeal: {e}", file=sys.stderr)
+            return 1
     if a.cmd == "repo": return {"create": cmd_repo_create, "status": cmd_repo_status}[a.repo_cmd](a)
     return {"login": cmd_login, "whoami": cmd_whoami, "upload": cmd_upload, "get": cmd_get, "verify": cmd_verify, "info": cmd_info, "search": cmd_search, "run": cmd_run}[a.cmd](a)
 

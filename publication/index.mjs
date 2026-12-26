@@ -118,6 +118,12 @@ async function review(db, job, now, get) {
   if ([401,403,404,410].includes(card.status)) return 'card unavailable';
   if (!card.ok) throw new Error('Card HTTP ' + card.status);
   const bytes = await card.arrayBuffer();
+  const problem = cardProblem(bytes);
+  if (problem) return problem;
+  return {...result,fingerprint,key};
+}
+
+export function cardProblem(bytes) {
   if (bytes.byteLength <= 500 || bytes.byteLength > 131072) return 'card size';
   const text = new TextDecoder().decode(bytes);
   const flag = HOLD.exec(text);
@@ -127,7 +133,7 @@ async function review(db, job, now, get) {
     return 'card review' + (rule ? ': '+rule : '');
   }
   if (CARD_DERIVATIVE.test(text)) return 'card lineage';
-  return {...result,fingerprint,key};
+  return null;
 }
 
 export async function publish(db, now, get=fetch) {

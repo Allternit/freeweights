@@ -110,3 +110,9 @@ Errors use one JSON shape with a code and a message, for example `{"error": "mod
 There is no cron checker. On `resolve`, the Worker takes sources in priority order. For each `stale` source it runs a HEAD (hosted and source) or a tracker lookup (seeded), with a 1500 ms limit per source and 3000 ms in total. It compares size with the manifest and records the result. The first `live` source wins. Results are reused for 10 minutes by default.
 
 The Worker tracks origin egress against a monthly budget. When the budget is used, paid-origin `hosted` sources are skipped, upstream and torrents come first, and replies carry `X-Freeweights-Origin-Guard: on`. Mirrors with their own capacity are not affected. It resets with the month.
+
+## Curated datasets
+
+Use `GET /api/datasets?search=gsm8k` for curated datasets. Search supports the catalog filters and cursor pagination. Follow the Link header to the next page. A repository you uploaded is accessible by its full name and follows the community scan rules.
+
+Use `/api/datasets/openai/gsm8k` for details. Append `/tree/main` for files or `/commits/main` for recorded revisions. For a signed entry, request `/datasets/openai/gsm8k/resolve/main/README.md` with HEAD to check size and commit. Replace main with the current pinned commit for a reproducible download. Link-only entries have no downloadable files here.

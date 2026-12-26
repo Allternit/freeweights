@@ -121,3 +121,19 @@ Use the signed release commit that matches the public registry head. The preview
 Apply the additive publication/schema.sql before upgrading the publisher Worker. The new publication_revisions table records the latest observed commit for each listed repository in the same transaction as the journal cursor. It begins with new observations after rollout. For older changes, use the retained journal and the daily catalog procedure. Rolling back the Worker leaves the table unused. Do not reset the shared cursor.
 
 Add --revisions to the private review command after rollout. The revisions field in review.json compares those observations to the registry snapshot and local manifest bytes. A null field means collection was skipped. An empty array means no differing signed pins were observed. The status and approval digest cover additions only. Check the revisions field even when additions are empty. These observations still need current upstream, license, duplicate, hold and file checks under docs/daily-catalog.md. They never replace signed entries or appear in public publisher links.
+
+## Offline recovery and planned rotation
+
+Restore the release ledger, catalog and manifests into an isolated directory. Supply a trusted public key from outside that directory and the registry entry hash from an independently retained release receipt. Run `python3.11 scripts/check_recovery.py "$restored" --trusted-key "$trusted" --checkpoint "$entry_hash"`. This checks the signed chain, latest snapshot, catalog membership, manifest hashes and each signature. It cannot recover a lost secret or authorize rollback. Reconcile current holds, later removals, search and distribution before any restore.
+
+For a planned transition, keep the current key and the independently checked successor on separate protected systems. The proposed keys.json document uses sorted indented JSON with two spaces and a final newline. It contains integer sequence, starts and retires (UTC Unix seconds, 90 days apart), and previous and next (base64 minisign public key lines). Each custodian signs the identical document offline. Store the signatures beside it with .previous.minisig and .next.minisig suffixes. Use the expected next sequence from the operator record.
+
+```sh
+python3.11 scripts/check_key_transition.py keys.json --current "$trusted" --successor "$successor" --sequence "$expected"
+```
+
+This checks the proposed files only. Keep publication paused for a compromised or missing key. Do not trust a replacement delivered by the compromised channel. Require an independently authenticated client update, revocation and recovery drill before retiring a key. Existing clients still pin the original key.
+
+## Independent publisher shortlist
+
+On the private runner, use `umask 077` and redirect `python3.11 scripts/publisher_candidates.py --cloud-journal "$wrangler"` to a private file. The defaults screen up to 20 repositories in the latest 40 pages. The report is provisional if either takedown list is unavailable. Verify identity, upstream authorship, license, training status and custom code before considering an exact commit exception. The tool cannot grant trust, stage or sign a release.

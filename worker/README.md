@@ -110,3 +110,11 @@ To roll back the direct handler, first verify the R2 index and connector route, 
 Owner moves and deletions schedule page reconciliation after the account database changes. The Worker rechecks the previous name for reuse, refreshes the current public page from the last served commit and rebuilds the index. The commit must belong to that repository. Private, deleted and unscanned heads do not generate pages. Object purge runs independently on deletion. The background work is best effort. Check Worker errors and both page paths after a storage outage, then rerun reconciliation with the previous repository row if needed. The dynamic listing reads the database directly.
 
 Run `node --test worker/test/community*.test.mjs` from the repository root with Node 24 or newer for isolated SQLite and simulated storage checks.
+
+### Repository appeals and storage visibility
+
+A signed-in owner with write scope can POST a written explanation to `/api/fw/v1/appeals/{repo_id}`. GET requires account read or write access. The route uses the current repo.remove audit event and a 30-day window. Owner deletions, deleted accounts and CSAM removals are excluded. The report target is reserved as `appeal:<repo_id>:<audit_id>`. Repeat submissions return the existing receipt. Admin notes and appeal content stay out of the status response.
+
+Assign an independent reviewer in the reports queue. Check the removal event, answer within 14 days and close the report. Restoration is a separate operator action subject to the scanner and takedown policy. The shared admin credential cannot establish reviewer independence by itself.
+
+Repository-scoped keys see only their named repository IDs and associated scan counts. Account storage reports the unused account cap after public, private and quarantined bytes. The service cap and upload switch still apply. A signed add-on allocation alone cannot enable private repositories or authorize billing.

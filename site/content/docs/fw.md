@@ -109,3 +109,11 @@ For an interrupted multipart upload, check `fw repo status <handle>/<name>` firs
 | `REJECT: no .minisig next to the manifest` | There is no signature file. |
 | `REJECT: manifest signature failed` | The signature does not match. Do not use the files. |
 | `minisign not found` | Install minisign, or pass `--no-verify-sig`. |
+
+## Inspect local weights
+
+Run `fw inspect model.safetensors` to check the header and byte layout of supported tensor types. The header limit is 32 MiB. For little-endian GGUF v2 and v3, `fw inspect model.gguf` reads only the prefix and declared counts. Neither check verifies the contents. Use `fw verify` with the signed manifest to verify file bytes.
+
+## Appeal a repository removal
+
+Use the repository ID from the account API. Save your explanation as a UTF-8 text file, then submit it with `fw appeal rp_EXAMPLE --file appeal.txt`. Omit the file to check status. Keep access keys and sensitive content out of the explanation. One appeal is accepted per eligible removal within 30 days. The appeal goes to human review. It cannot restore files automatically. For legal notices or an inaccessible account, see [Takedowns](/docs/takedowns/).

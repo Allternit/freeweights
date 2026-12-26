@@ -33,7 +33,8 @@ const kindOf = (segment: string | undefined): Kind => (segment === 'datasets' ? 
 /** The community repo row, or null to decline (catalog id, accounts off, or no such community repo of that kind). */
 async function find(env: Env, kind: Kind, ns: string, name: string): Promise<RepoRow | null> {
   if (!env.ACC) return null;
-  if (kind === 'model' && ROWS.has(`${ns}/${name}`)) return null;
+  const catalog = ROWS.get(`${ns}/${name}`);
+  if (catalog && (kind === 'model' || catalog.kind === kind)) return null;
   return env.ACC.prepare(`SELECT * FROM repos WHERE kind = ? AND namespace = ? AND name = ? AND source = 'community'`).bind(kind, ns, name).first<RepoRow>();
 }
 
@@ -50,8 +51,8 @@ function unreadable(repo: RepoRow): Response | null {
   return null;
 }
 
-/** Unknown repo on /api/datasets (no catalog route answers datasets) or a declined model id. */
-const missing = (kind: Kind, id: string) => (kind === 'dataset' ? err(404, 'repo_not_found', `No dataset ${id}.`) : null);
+/** Leave catalog datasets to the pinned read handlers. */
+const missing = (kind: Kind, id: string) => (kind === 'dataset' && ROWS.get(id)?.kind !== 'dataset' ? err(404, 'repo_not_found', `No dataset ${id}.`) : null);
 
 const notReady = (repo: RepoRow) => err(404, 'file_not_ready',
   repo.status === 'held'

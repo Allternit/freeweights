@@ -43,6 +43,15 @@ def check_holds(wrangler, rid, hashes, fingerprint):
             raise ValueError("publisher hold")
 
 
+def revision_digest(evidence):
+    """Bind both revisions, paths and policy fields while excluding volatile popularity."""
+    row = evidence["proposed"]
+    facts = {k:v for k,v in row.items() if k not in ("signals", "audit")}
+    return release.digest(json.dumps(dict(previous=evidence["previous"], prior_manifest=evidence["prior_manifest"],
+        proposed=facts, fingerprint=evidence["fingerprint"], weight_files=evidence["weight_files"]),
+        sort_keys=True, separators=(",", ":")).encode())
+
+
 def preview(rid, previous, sha, client, wrangler):
     release.require(not release.missing_policy(), "both takedown lists required")
     release.check_live_baseline()
@@ -85,7 +94,26 @@ def preview(rid, previous, sha, client, wrangler):
     evidence["fingerprint"] = release.digest(",".join(hashes).encode())
     if not release.publisher.matches(record, evidence):
         raise ValueError("expected hashed Safetensors weights")
+    # A grant for a previous release never carries to a different publisher commit.
+    if (key.split("/")[0] not in watch and release.publisher.reviewed_publications().get(key) != sha):
+        raise ValueError("publisher revision requires exact review")
+    if len(hashes) > 128:
+        raise ValueError("too many weight files for publisher review")
+    previous_files = json.loads(data)["files"]
+    previous_hashes = daily.formats.weight_sha_set(previous_files)
+    if daily.blocklist.match(rid, [f["sha256"] for f in previous_files]):
+        raise ValueError("previous release requires takedown review")
+    if set(hashes) != previous_hashes:
+        other = release.publisher.query_rows(wrangler,
+            "SELECT 1 FROM publication_policy WHERE key='set:" + evidence["fingerprint"] + "' LIMIT 1")
+        if other:
+            raise ValueError("duplicate or held weight set")
     check_holds(wrangler, rid, hashes, evidence["fingerprint"])
+    if previous_hashes:
+        check_holds(wrangler, rid, sorted(previous_hashes),
+                    release.digest(",".join(sorted(previous_hashes)).encode()))
+    evidence["prior_manifest"] = release.digest(data)
+    evidence["approval_digest"] = revision_digest(evidence)
     return evidence, replacement(rid, old, evidence["proposed"], evidence, batch)
 
 

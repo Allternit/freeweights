@@ -107,3 +107,15 @@ class Review(unittest.TestCase):
             self.assertIn("hash:" + "a"*64, sql)
             self.assertIn("set:" + "b"*64, sql)
             self.assertNotIn("Org/Model", sql)
+
+    def test_revision_receipt_binds_source_and_paths(self):
+        evidence = dict(previous="a"*40, prior_manifest="b"*64, fingerprint="c"*64,
+                        weight_files=[dict(path="weights.safetensors")],
+                        proposed=dict(pinned_commit="d"*40,license_id="mit",signals={"likes":10}))
+        digest = revision.revision_digest(evidence)
+        evidence["proposed"]["signals"]["likes"] += 1
+        self.assertEqual(digest,revision.revision_digest(evidence))
+        for change in (dict(previous="f"*40),dict(prior_manifest="e"*64),dict(weight_files=[])):
+            self.assertNotEqual(digest,revision.revision_digest(dict(evidence,**change)))
+        evidence["proposed"]["license_id"] = "other"
+        self.assertNotEqual(digest,revision.revision_digest(evidence))
