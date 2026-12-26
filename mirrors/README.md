@@ -33,3 +33,7 @@ Mirrors that hold bytes must keep the license and takedown terms in `policy/take
 ## Partners
 
 `partners.json` lists candidate torrent projects for outreach. Status `candidate` means not yet contacted. An entry becomes a partner only after a signed agreement and an entry in `registry.json`.
+
+## Verify a Hub endpoint
+
+Use an approved HTTPS endpoint and a signed manifest. Run `fw mirror-check org/model model.safetensors --mirror https://hub.example.org` with an exact file path from the manifest. The CLI checks the manifest signature and requests HEAD for the pinned commit. Dataset paths include the datasets prefix. A direct response must agree on commit, file size and SHA-256. Redirects, credentials in the URL and missing digest headers fail this check. A compatible Hub can still require a full download to establish byte integrity. Use a separately approved download and verify the resulting files before enabling a mirror. No registry entry or replication job is created by the check.

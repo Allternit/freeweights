@@ -66,3 +66,26 @@ python3.11 scripts/publication_release.py --verify .pending/pins.json
 The signer checks the current publisher head, both sets of holds, signatures and the one-ID registry change. A failure after local writes can leave partial output. Discard that disposable checkout and repeat review on a clean baseline. Never publish a failed run or commit the private cache or bundle.
 
 After separate Git approval, record the signed revision and regenerate the history overlay with scripts/history_index.py from the complete release history. With build approval, generate Worker and site outputs and run scripts/check_publication_bundle.py with the output root, .pending/pins.json and the printed verification receipt digest. The additions-only publication_delta.py cannot refresh revision policy. Review old and new policy keys, cache invalidation and rollback separately. Obtain production approval before any writes. Verify the live receipt, search, commits/main, prior history and pinned file downloads on each client.
+
+### Recover missed revision observations
+
+Use a verified checkout matching production. Choose the retained sequence interval in discovery_pages. For example, run the following with a private directory outside the repository and a new output name.
+
+```sh
+python3.11 scripts/replay_revisions.py --first "$first" --last "$last" \
+  --cloud-journal "$wrangler" --output "$private_dir/replay.json"
+```
+
+The reader checks for missing pages and ranks observations by upstream modification time, then sequence. It leaves the live cursor and revision table untouched. A different commit can be an old history entry or a metadata change. Verify the current upstream head and repeat the full single-model review. A replay report grants no permission to read files or sign.
+
+### Refresh duplicate detection after a replacement
+
+Keep the previous signed checkout intact. In the released checkout, after verifying production and generating the distribution files, preview the narrow policy change privately.
+
+```sh
+umask 077
+python3.11 scripts/revision_policy.py "$previous_root" "$signing_digest" "$receipt_digest" \
+  --cloud-journal "$wrangler" > "$private_dir/revision-policy.sql"
+```
+
+The tool checks the previous signed snapshot, the single manifest change, approved bundle, current publisher, holds, Worker and site outputs, live registry and search. Review SQL separately before applying it. It preserves the old set key and adds the new set only if the previous set and both model identifiers remain present. Check for four keys after a weight change or three for unchanged weights. Stop and reconcile any mismatch. A later full policy reseed derives its keys from the current snapshot. Review retired fingerprints separately before such a reseed.

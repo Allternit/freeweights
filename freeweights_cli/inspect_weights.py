@@ -27,14 +27,8 @@ def inspect_file(path):
             raise ValueError("truncated header")
         if head[:4] == b"GGUF":
             version = int.from_bytes(head[4:], "little")
-            if version not in (2, 3) or size < 24:
-                raise ValueError("expected little-endian GGUF v2 or v3")
-            tensors = int.from_bytes(f.read(8), "little")
-            fields = int.from_bytes(f.read(8), "little")
-            if tensors * 24 + fields * 13 > size - 24:
-                raise ValueError("impossible GGUF counts")
-            return dict(format="gguf", version=version, tensors=tensors,
-                        metadata_fields=fields, bytes=size, inspection="prefix only")
+            from .gguf import inspect_gguf
+            return inspect_gguf(f, version, size, MAX_HEADER)
         n = int.from_bytes(head, "little")
         if not 2 <= n <= min(MAX_HEADER, size - 8):
             raise ValueError("invalid or unsupported header length")

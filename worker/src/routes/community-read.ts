@@ -41,13 +41,13 @@ async function find(env: Env, kind: Kind, ns: string, name: string): Promise<Rep
 /** A reply when the repo cannot be read at all, else null. */
 function unreadable(repo: RepoRow): Response | null {
   const id = `${repo.namespace}/${repo.name}`;
+  if (repo.private) return err(404, 'repo_not_found', `No repo ${id}.`, NOSTORE);
   if (repo.status === 'removed') {
     if (repo.removed_reason && repo.removed_reason !== 'owner' && repo.removed_reason !== 'account_deleted') {
       return err(451, 'removed_after_takedown', `${id} was removed after a takedown. It is counted at https://freeweights.allternit.com/operating-statement/#takedown-counter.`, NOSTORE);
     }
     return err(404, 'repo_not_found', `No repo ${id}.`, NOSTORE);
   }
-  if (repo.private) return err(404, 'repo_not_found', `No repo ${id}.`, NOSTORE);
   return null;
 }
 

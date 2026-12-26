@@ -118,3 +118,11 @@ A signed-in owner with write scope can POST a written explanation to `/api/fw/v1
 Assign an independent reviewer in the reports queue. Check the removal event, answer within 14 days and close the report. Restoration is a separate operator action subject to the scanner and takedown policy. The shared admin credential cannot establish reviewer independence by itself.
 
 Repository-scoped keys see only their named repository IDs and associated scan counts. Account storage reports the unused account cap after public, private and quarantined bytes. The service cap and upload switch still apply. A signed add-on allocation alone cannot enable private repositories or authorize billing.
+
+### Private repository rollout
+
+Leave `PRIVATE_REPOS` unset until isolation and quota checks pass in a disposable environment. Verify that `PRIVATE` points to `freeweights-private` with no public access, separate from FW and QUARANTINE. Configure `PRIVATE_READ_KEY_ID` and `PRIVATE_READ_SECRET` as secrets for a separate read-only credential restricted to this bucket. Keep all presigned URLs out of logs.
+
+Setting `PRIVATE_REPOS=1` enables creation and uploads for active owners with a positive verified allocation from `perks.private_storage_bytes` and `addon_bytes.private`. Check wrong-account, wrong-scope, pending scan, blocked file, concurrent reservations, removal and purge behavior before production approval. Disabling the flag stops new writes. Existing owner downloads continue while the reader is configured. Issued links can work for up to five minutes.
+
+Apply `migrations-accounts/0004_repo_purges.sql` to the accounts database before the Worker update. It queues new owner and account deletions by repository ID, independently of name reuse. The scanner revisits storage after two hours to catch delayed uploads and interrupted cleanup. Each poll claims at most one due repository and retries in five minutes until both listings are empty. Monitor overdue rows in `repo_purges` and check bucket access on repeated warnings. Retain quarantine lifecycle rules for abandoned multipart uploads. Historical deletions require a separate inventory.

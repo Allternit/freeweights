@@ -10,7 +10,7 @@ const hooks = registerHooks({resolve(specifier, context, next) {
   }
   return next(specifier, context);
 }});
-const { reconcilePages } = await import('../src/storage/promote.ts');
+const { reconcilePages, servedBucket } = await import('../src/storage/promote.ts');
 hooks.deregister();
 
 const old = { id:'1', kind:'model', namespace:'Lab', name:'Old' };
@@ -74,4 +74,13 @@ test('missing tree reports failure while cleanup and index still run', async () 
   assert.ok(!pages.has(path('Lab/Old')));
   assert.ok(!pages.has(path('Lab/New')));
   assert.ok(pages.has(index));
+});
+
+test('a private repository only selects its own bucket and cannot use the public fallback', async () => {
+  const { env } = setup();
+  assert.equal(servedBucket(env, 0), env.FW);
+  assert.throws(() => servedBucket(env, 1));
+  assert.throws(() => servedBucket({ ...env, PRIVATE: env.FW }, 1));
+  const bucket = {};
+  assert.equal(servedBucket({ ...env, PRIVATE: bucket }, 1), bucket);
 });

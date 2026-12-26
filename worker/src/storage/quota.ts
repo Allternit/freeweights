@@ -73,6 +73,8 @@ export async function readUsage(db: D1Database, userId: string): Promise<Usage> 
 
 export interface Reservation {
   id: string; repoId: string; userId: string; oid: string; size: number;
+  /** Undefined means public. Bound from a verified entitlement on every private write. */
+  privateCap?: number;
   transfer: 'basic' | 'multipart'; key: string; parts: number | null; expiresAt: string;
   /** 'pending' for an LFS upload URL; 'uploaded' for a regular file the Worker stored itself. */
   status?: 'pending' | 'uploaded';
@@ -84,6 +86,11 @@ const ENSURE_ROW = `INSERT INTO storage_usage (owner_user_id) SELECT ?1 WHERE NO
 const RESERVE = `INSERT INTO uploads (id, repo_id, user_id, oid, size, transfer, bucket, r2_key, r2_upload_id, parts, status, expires_at)
 SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'quarantine', ?7, CASE WHEN ?6 = 'multipart' THEN '' END, ?8, ?9, ?10
 WHERE ?5 <= (SELECT value FROM limits WHERE key = 'file_max_bytes')
+  AND EXISTS (SELECT 1 FROM repos WHERE id=?2 AND owner_user_id=?3 AND source='community'
+      AND status<>'removed' AND private=CASE WHEN ?11 IS NULL THEN 0 ELSE 1 END)
+  AND (?11 IS NULL OR (?11 > 0 AND ?5 + COALESCE((SELECT SUM(u.size) FROM uploads u
+      JOIN repos r ON r.id=u.repo_id WHERE r.owner_user_id=?3 AND r.private=1
+      AND u.status IN ${HOLDING_SQL}),0) <= ?11))
   AND (SELECT public_bytes + private_bytes + quarantine_bytes FROM storage_usage WHERE owner_user_id = ?3) + ?5
       <= (SELECT value FROM limits WHERE key = 'user_cap_bytes')
   AND (SELECT bytes FROM site_usage WHERE id = 1) + ?5 <= (SELECT value FROM limits WHERE key = 'site_cap_bytes')`;
@@ -109,7 +116,7 @@ export async function reserve(db: D1Database, list: Reservation[]): Promise<Rese
   ];
   for (const r of list) {
     stmts.push(
-      db.prepare(RESERVE).bind(r.id, r.repoId, r.userId, r.oid, r.size, r.transfer, r.key, r.parts, r.status ?? 'pending', r.expiresAt),
+      db.prepare(RESERVE).bind(r.id, r.repoId, r.userId, r.oid, r.size, r.transfer, r.key, r.parts, r.status ?? 'pending', r.expiresAt, r.privateCap ?? null),
       db.prepare(BUMP_USER).bind(r.userId, r.size, r.id),
       db.prepare(BUMP_SITE).bind(r.size, r.id),
     );
@@ -120,7 +127,7 @@ export async function reserve(db: D1Database, list: Reservation[]): Promise<Rese
   let userBytes = Number(u.user_bytes ?? 0), siteBytes = Number(u.site_bytes ?? 0);
   return list.map((r, i) => {
     if (res[3 + i * 3].meta.changes === 1) { userBytes += r.size; siteBytes += r.size; return { id: r.id, ok: true }; }
-    return { id: r.id, ok: false, reason: refusal(r.size, lim, userBytes, siteBytes) ?? 'site_full' };
+    return { id: r.id, ok: false, reason: refusal(r.size, lim, userBytes, siteBytes) ?? 'storage_full' };
   });
 }
 

@@ -42,7 +42,7 @@ info:
     Uploads are bounded by the operator's `limits` table (spec/accounts-v1.md section 11): an on/off switch,
     a site byte cap, a per-account byte cap, a per-file cap and rate limits. No number is built into this
     spec or the code; `GET /api/fw/v1/limits` reads the values in force. Every uploaded file is scanned before
-    anyone can download it. Private repos are not offered yet: asking for one answers 402 `perk_required`.
+    anyone can download it. Private writes require an enabled deployment and a signed storage allocation.
 
     ## Signed routes
     `/api/fw/v1/scan/*` (the scanner) and `/api/fw/v1/admin/*` (the operator) take no Bearer credential. They
@@ -133,7 +133,7 @@ paths:
         Community repos only: a model or dataset under the caller's own handle (org namespaces and `app` repos
         answer 403 `forbidden` for now). Needs a Freeweights handle, accepted upload rules and an open upload
         switch (staff bypass). Counted against `repos_per_user` (403 `repo_limit`) and `repo_creates_per_day`
-        (429 `rate_limited`). `private: true` or `visibility: private` answers 402 `perk_required` (perk
+        (429 `rate_limited`). `private: true` or `visibility: private` requires private storage. Unavailable accounts receive 402 `perk_required` (perk
         `private_storage`). A new repo is `draft` until its first commit.
       requestBody:
         required: true
@@ -200,10 +200,10 @@ paths:
     put:
       tags: [repos]
       operationId: updateRepoSettings
-      summary: Change visibility, gating or discussions. Making a repo private needs the private-storage perk.
+      summary: Update repository settings. Visibility is fixed at creation.
       description: |
-        Private repos are not offered yet, so `visibility: private` (or `private: true`) answers 402
-        `perk_required` with perk `private_storage`.
+        For a public repo, `visibility: private` (or `private: true`) answers 402
+        `perk_required` with perk `private_storage`. Visibility settings on private repos return 409.
       parameters:
         - $ref: '#/components/parameters/repoType'
         - $ref: '#/components/parameters/namespace'
@@ -230,6 +230,8 @@ paths:
 
   # ------------------------------------------------------------------------------------------------ upload
   /api/{repoType}/{namespace}/{repo}/preupload/{rev}:
+    parameters:
+      - {in: query, name: private_repo, schema: {type: string}, description: Required stable ID for private uploads. Omit for public uploads.}
     post:
       tags: [upload]
       operationId: preupload
@@ -294,6 +296,8 @@ paths:
         '413': {$ref: '#/components/responses/TooLarge'}
         '503': {$ref: '#/components/responses/NotConfigured'}
   /{namespace}/{repo}.git/info/lfs/objects/batch:
+    parameters:
+      - {in: query, name: private_repo, schema: {type: string}, description: Required stable ID for private uploads. Omit for public uploads.}
     post:
       tags: [upload]
       operationId: lfsBatchModel
@@ -324,6 +328,8 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/NotConfigured'}
   /{lfsPrefix}/{namespace}/{repo}.git/info/lfs/objects/batch:
+    parameters:
+      - {in: query, name: private_repo, schema: {type: string}, description: Required stable ID for private uploads. Omit for public uploads.}
     post:
       tags: [upload]
       operationId: lfsBatchTyped
@@ -408,6 +414,8 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/SizeMismatch'}
   /api/{repoType}/{namespace}/{repo}/commit/{rev}:
+    parameters:
+      - {in: query, name: private_repo, schema: {type: string}, description: Required stable ID for private uploads. Omit for public uploads.}
     post:
       tags: [upload]
       operationId: createCommit
@@ -1257,12 +1265,42 @@ paths:
       operationId: deleteEndpoint
       responses:
         '200': {description: Deleted.}
+  /api/fw/v1/repos/{repo_id}/files:
+    parameters:
+      - {in: path, name: repo_id, required: true, schema: {type: string}}
+    get:
+      operationId: privateFiles
+      summary: List the current scanned files for the active private repository owner.
+      responses:
+        '200': {description: 'Private no-store JSON containing id, commit and files with path, size and sha256.'}
+        '401': {description: Authentication required.}
+        '404': {description: No accessible head.}
+        '503': {description: Storage unavailable.}
+    post:
+      operationId: privateDownload
+      summary: Request a five-minute download URL. Fetch it separately without account credentials.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commit, path]
+              properties:
+                commit: {type: string, pattern: '^[a-f0-9]{40}$'}
+                path: {type: string}
+      responses:
+        '200': {description: 'Private no-store JSON with commit, path, size, sha256, href and expires_in.'}
+        '401': {description: Authentication required.}
+        '404': {description: No accessible file at this head.}
+        '503': {description: Storage unavailable.}
+
   /api/fw/v1/appeals/{repo_id}:
     parameters:
       - {in: path, name: repo_id, required: true, schema: {type: string, pattern: '^rp_[0-9A-Za-z]+$'}}
     get:
       operationId: getRemovalAppeal
-      summary: Read the owner's current removal appeal status
+      summary: Read the owner's latest removal appeal status, including after restoration
       responses:
         '200': {description: Appeal receipt with id, status, created_at and updated_at}
         '404': {description: No accessible appeal}
@@ -1463,7 +1501,7 @@ paths:
     post:
       tags: [admin]
       operationId: adminResolveReport
-      summary: Close a report. Removing the content is a separate call (repos/{repoId}/remove).
+      summary: Close a report. A closed appeal cannot be overwritten. Content removal is a separate call.
       security: [{fwAdmin: []}]
       parameters:
         - {name: reportId, in: path, required: true, schema: {type: string, pattern: '^rpt_[0-9A-Za-z]+$'}}
@@ -1931,6 +1969,7 @@ components:
       type: object
       required: [id, type, name, status, bytes, scans, page_url, source, section]
       properties:
+        private: {type: boolean}
         id: {type: string, description: rp_...}
         type: {type: string, enum: [model, dataset]}
         name: {type: string, description: namespace/name}
@@ -2061,6 +2100,7 @@ components:
       type: object
       required: [url]
       properties:
+        private: {type: boolean}
         url: {type: string, format: uri, description: 'https://freeweights.allternit.com/<ns>/<name> (datasets/ or spaces/ prefixed for those kinds).'}
         name: {type: string}
         id: {type: string, description: Stable repo id (rp_...), used in freeweights.repo:<id> scopes.}
@@ -2266,6 +2306,13 @@ components:
       type: object
       required: [user, plan, perks, usage]
       properties:
+        storage_access:
+          type: object
+          properties:
+            entitlement_verified: {type: boolean}
+            private_repos_enabled: {type: boolean}
+            private_cap_bytes: {type: integer}
+            public_remaining_bytes: {type: integer, nullable: true}
         user: {$ref: '#/components/schemas/UserOverview'}
         plan: {type: [string, 'null'], description: Null when the plan service did not answer; perks is then empty.}
         perks: {type: object, additionalProperties: true, description: Copied from the entitlement claim. Names and values come from cloud-api.}

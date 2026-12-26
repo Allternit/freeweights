@@ -124,3 +124,17 @@ class Review(unittest.TestCase):
         del evidence["proposed"]["audit"]
         evidence["proposed"]["license_id"] = "other"
         self.assertNotEqual(digest,revision.revision_digest(evidence))
+
+
+class Replay(unittest.TestCase):
+    def test_history_is_ordered_by_modification_then_page(self):
+        import replay_revisions as replay
+        row = dict(id="Lab/Test", modified=10, sha="a"*40, seq=1)
+        marker = dict(id=None, seq=1)
+        with patch.object(publisher, "query_rows", side_effect=[
+                [marker, row], [marker, dict(row, modified=9, seq=2, sha="b"*40)],
+                [marker, dict(row, seq=3, sha="c"*40)]]):
+            self.assertEqual(replay.collect("reader", 1, 3, 1), [dict(row, seq=3, sha="c"*40)])
+        for bad in [[dict(id=None, seq=0)], [marker, row, dict(row, sha="d"*40)]]:
+            with patch.object(publisher, "query_rows", return_value=bad), self.assertRaises(ValueError):
+                replay.collect("reader", 1, 1)

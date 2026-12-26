@@ -4,8 +4,8 @@ import { authJson, seg } from '../http';
 import { d1 } from '../pause';
 import { readUsage, refuseSet, releaseStatements, reserve, type Refusal } from '../storage/quota';
 import { sha256Hex } from '../storage/presign';
-import { publishPage, settleRepo } from '../storage/promote';
-import { blobKey, caller, fwErr, gate, isoIn, kindOf, newId, repoUrl, treeKey, writableRepo, type Gate } from './repo-access';
+import { publishPage, servedBucket, settleRepo } from '../storage/promote';
+import { blobKey, caller, fwErr, gate, isoIn, kindOf, newId, privateLimit, repoUrl, treeKey, writableRepo, type Gate } from './repo-access';
 
 // Preupload and commit (plan step 7, spec/accounts-v1.md 11.2-11.3, spec/parts/write-api.yaml "upload").
 // Same routes and shapes as the Hugging Face Hub, so `huggingface_hub` upload_file / upload_folder /
@@ -93,10 +93,10 @@ export async function tipOf(env: Env, repo: RepoRow): Promise<Tip | null> {
   return env.ACC!.prepare("SELECT oid, tree_key FROM commits WHERE repo_id = ?1 AND ref = 'refs/heads/main' ORDER BY rowid DESC LIMIT 1")
     .bind(repo.id).first<Tip>();
 }
-/** The tip's tree: QUARANTINE while its commit is not served yet, FW once promotion published it. */
-export async function readTree(env: Env, tip: Tip | null): Promise<Tree> {
+/** The tip's tree: QUARANTINE while its commit is not served yet, the repository bucket after promotion. */
+export async function readTree(env: Env, tip: Tip | null, visibility: RepoRow['private']): Promise<Tree> {
   if (!tip) return { commit: '', parent: null, files: [] };
-  const o = (await env.QUARANTINE?.get(tip.tree_key)) ?? (await env.FW.get(tip.tree_key));
+  const o = (await env.QUARANTINE?.get(tip.tree_key)) ?? (await servedBucket(env, visibility).get(tip.tree_key));
   if (!o) throw new Error('tree missing');
   return (await o.json()) as Tree;
 }
@@ -105,7 +105,7 @@ const revOk = (rev: string) => rev === 'main' || rev === 'refs/heads/main';
 const noRev = (rev: string) => fwErr(404, 'revision_not_found', `Only the main branch exists (asked for ${rev.slice(0, 80).replace(/[^\x20-\x7e]/g, '?')}).`, { hfCode: 'RevisionNotFound' });
 const noPrs = () => fwErr(501, 'not_implemented', 'Pull requests are not open yet. Commit to main.');
 
-async function uploadTarget(req: Request, env: Env, url: URL, ctx: ExecutionContext, m: RegExpMatchArray): Promise<{ c: Caller; repo: RepoRow; g: Gate; kind: RepoKind } | Response> {
+async function uploadTarget(req: Request, env: Env, url: URL, ctx: ExecutionContext, m: RegExpMatchArray): Promise<{ c: Caller; repo: RepoRow; g: Gate; kind: RepoKind; privateCap?: number } | Response> {
   const kind = kindOf(m[1]) as RepoKind;
   const c = await caller(req, env, url, ctx);
   if (c instanceof Response) return c;
@@ -116,7 +116,13 @@ async function uploadTarget(req: Request, env: Env, url: URL, ctx: ExecutionCont
   const rev = seg(m[4]);
   if (!revOk(rev)) return noRev(rev);
   if (url.searchParams.get('create_pr') === '1') return noPrs();
-  return { c, repo, g, kind };
+  const expected = url.searchParams.get('private_repo');
+  if ((repo.private || expected !== null) && (!repo.private || expected !== repo.id)) {
+    return fwErr(404, 'repo_not_found', 'No matching private repository.');
+  }
+  const privateCap = repo.private ? await privateLimit(c, env, url.origin, ctx) : undefined;
+  if (privateCap instanceof Response) return privateCap;
+  return { c, repo, g, kind, privateCap };
 }
 const tooMany = (max: number) => fwErr(400, 'too_many_files', `One commit may add or change at most ${max} files. Split the upload into several commits.`, { limit: 'files_per_commit' });
 const REFUSAL_TEXT: Record<Refusal, string> = {
@@ -156,7 +162,7 @@ export const preuploadRoute: Handler = ({ req, env, ctx, url }, m) => d1(async (
 
   const ok = parsed as { path: string; size: number; head: Uint8Array }[];
   const tip = await tipOf(env, repo);
-  const tree = await readTree(env, tip);
+  const tree = await readTree(env, tip, repo.private);
   const have = new Map(tree.files.map((f) => [f.path, f]));
   // A path already at head with the same size is most likely unchanged: its bytes are not counted again, and
   // for LFS files its sha256 goes back as `oid`, so the client skips the upload when its own hash matches.
@@ -166,6 +172,15 @@ export const preuploadRoute: Handler = ({ req, env, ctx, url }, m) => d1(async (
   const use = await readUsage(env.ACC!, c.userId);
   const total = refuseSet(changed.map((f) => f.size), lim, use.userBytes, use.siteBytes).total;
   if (total) return refused(total, changed.map((f) => f.path));
+
+  if (t.privateCap !== undefined) {
+    const held = await env.ACC!.prepare(`SELECT COALESCE(SUM(u.size),0) AS bytes FROM uploads u
+      JOIN repos r ON r.id=u.repo_id WHERE r.owner_user_id=? AND r.private=1
+      AND u.status IN ('pending','uploaded','verified','committed')`).bind(c.userId).first<{ bytes: number }>();
+    if (!held || changed.reduce((n, f) => n + f.size, held.bytes) > t.privateCap) {
+      return refused('storage_full', changed.map(f => f.path));
+    }
+  }
 
   let inline = 0;
   const out = ok.map((f) => {
@@ -215,7 +230,7 @@ export const commitRoute: Handler = ({ req, env, ctx, url }, m) => d1(async () =
   const ops = lines.slice(1);
   if (ops.length > lim.files_per_commit!) return tooMany(lim.files_per_commit!);
 
-  const tree = await readTree(env, tip);
+  const tree = await readTree(env, tip, repo.private);
   const files = new Map(tree.files.map((f) => [f.path, f]));
   const known = new Set(tree.files.map((f) => f.sha256));
   const regular: { path: string; bytes: Uint8Array }[] = [];
@@ -278,7 +293,7 @@ export const commitRoute: Handler = ({ req, env, ctx, url }, m) => d1(async () =
   // Regular files: reserve their bytes and store them in quarantine, unless this repo already holds the blob.
   const reservations = regular.map((f, i) => ({ f, sha: regularSha[i] })).filter(({ sha }) => !byOid.has(sha) && !known.has(sha))
     .filter(({ sha }, i, a) => a.findIndex((x) => x.sha === sha) === i)
-    .map(({ f, sha }) => ({ id: newId('up_'), repoId: repo.id, userId: c.userId, oid: sha, size: f.bytes.length, transfer: 'basic' as const, key: blobKey(repo.id, sha), parts: null, expiresAt: isoIn(3600), status: 'uploaded' as const, bytes: f.bytes }));
+    .map(({ f, sha }) => ({ id: newId('up_'), repoId: repo.id, userId: c.userId, privateCap: t.privateCap, oid: sha, size: f.bytes.length, transfer: 'basic' as const, key: blobKey(repo.id, sha), parts: null, expiresAt: isoIn(3600), status: 'uploaded' as const, bytes: f.bytes }));
   const made = await reserve(acc, reservations);
   const no = made.find((r) => !r.ok);
   const releaseAll = async () => {
@@ -323,9 +338,9 @@ export const commitRoute: Handler = ({ req, env, ctx, url }, m) => d1(async () =
     .map((x) => x.toString(16).padStart(2, '0')).join('');
   const tk = treeKey(repo.id, oid);
   const treeJson = JSON.stringify({ commit: oid, parent, files: next } satisfies Tree);
-  // The pending tree lives in quarantine until the commit is served; promotion copies it to FW. A commit
-  // served at once writes it to FW only (nothing would ever move or delete a quarantine copy of it).
-  const treeBucket = direct ? env.FW : env.QUARANTINE;
+  // The pending tree lives in quarantine until the commit is served; promotion copies it to the repository bucket. A commit
+  // served at once writes it to that bucket only (nothing would ever move or delete a quarantine copy of it).
+  const treeBucket = direct ? servedBucket(env, repo.private) : env.QUARANTINE;
   await treeBucket.put(tk, treeJson, { httpMetadata: { contentType: 'application/json' } });
 
   const IS_NEW = 'EXISTS (SELECT 1 FROM commits WHERE oid = ?2)';
@@ -354,7 +369,7 @@ export const commitRoute: Handler = ({ req, env, ctx, url }, m) => d1(async () =
   }
   // A commit served at once changed the served tree: render the community page again (promotion does this
   // for scanned commits). The page failing never fails the commit.
-  if (direct && res[3].meta.changes === 1) ctx.waitUntil(publishPage(env, repo.id));
+  if (!repo.private && direct && res[3].meta.changes === 1) ctx.waitUntil(publishPage(env, repo.id));
   // A commit with nothing to scan that is not on the served head (for example one that deletes a held file)
   // gets no scan result to settle it: settle it now, so it is served as soon as the chain allows.
   if (!direct && !scans.length) ctx.waitUntil(settleRepo(env, repo.id).then(() => undefined));

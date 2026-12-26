@@ -14,6 +14,7 @@ import { pagesRoute } from './pages';
 import { resolveRoute } from './resolve';
 import { whoamiRoute } from './whoami';
 import { accountRoute } from './account';
+import { privateFilesRoute } from './private-files';
 import { appealRoute } from './appeals';
 import { reportsRoute } from './reports';
 import { adminRoute } from './admin';
@@ -105,6 +106,7 @@ export const ROUTES: Route[] = [
   W(/^\/api\/settings\/webhooks\/([^/]+)\/(enable|disable)$/, P),
   W(/^\/api\/fw\/v1\/account$/, ['GET', 'POST', 'PATCH', 'DELETE'], accountRoute),
   W(/^\/api\/fw\/v1\/repos$/, ['GET', 'HEAD'], listMyReposRoute),
+  W(/^\/api\/fw\/v1\/repos\/(rp_[0-9A-Za-z]+)\/files$/, ['GET', 'POST'], privateFilesRoute),
   W(/^\/api\/fw\/v1\/follows$/, ['GET', 'POST', 'DELETE']),
   W(/^\/api\/fw\/v1\/posts$/, P),
   W(/^\/api\/fw\/v1\/posts\/([^/]+)$/, ['DELETE']),

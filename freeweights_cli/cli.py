@@ -13,7 +13,8 @@ every file from the sources in priority order with resume, and checks size and s
 info and search print a model's card in the terminal: a dot-letter family monogram, the
 newsgroup header lines (the RECORD face), key facts and the get/verify commands (the ACTION
 face). Link-only models print the license link instead of commands."""
-import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, textwrap, unicodedata, urllib.error, urllib.parse, urllib.request
+from http.client import HTTPException
+import argparse, base64, contextlib, hashlib, json, os, re, shutil, subprocess, sys, tempfile, textwrap, unicodedata, urllib.error, urllib.parse, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCAL = os.path.isdir(os.path.join(ROOT, "catalog"))  # true in a repository checkout, false when pip/brew installed
 DEFAULT_PUB = next((p for p in (os.path.join(ROOT, "spec", "keys", "freeweights-v0.pub"), os.path.join(os.path.dirname(os.path.abspath(__file__)), "keys", "freeweights-v0.pub")) if os.path.exists(p)), "freeweights-v0.pub")
@@ -94,7 +95,40 @@ def download(url, part, size):
                     raise OSError("source exceeded the signed size")
                 out.write(c); done += len(c)
                 print(f"\r  {done * 100 // max(size, 1):3d}% {done}/{size}", end="", flush=True)
+            if done != size:
+                raise OSError("source stopped early, preserving partial file")
     print()
+
+
+def check_mirror(m, base, path):
+    """Probe one pinned file without sending credentials, following redirects or reading weights."""
+    parsed = urllib.parse.urlsplit(base)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.query or parsed.fragment or "\\" in base or any(c.isspace() for c in base)):
+        raise ValueError("use an HTTPS hub URL without credentials, query or fragment")
+    matches = [entry for entry in m["files"] if entry["path"] == path]
+    if len(matches) != 1 or any(x in ("", ".", "..") for x in path.split("/")):
+        raise ValueError("expected one exact path in the signed manifest")
+    entry = matches[0]
+    prefix = "datasets/" if m["section"] == "alt.freeweights.datasets" else ""
+    sha = m["upstream"]["commit"]
+    target = f"{base.rstrip('/')}/{prefix}{m['id']}/resolve/{sha}/{urllib.parse.quote(path)}"
+    req = urllib.request.Request(target, headers=UA, method="HEAD")
+    # A redirect can become a GET in urllib. Require a direct Hub response.
+    class Direct(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    opener = urllib.request.build_opener(Direct())
+    with opener.open(req, timeout=20) as response:
+        h = response.headers
+        size = h.get("x-linked-size", h.get("content-length"))
+        etag = h.get("x-linked-etag", h.get("etag", "")).strip('"')
+        if (response.status != 200 or h.get("x-repo-commit") != sha
+                or size != str(entry["size"]) or etag != entry["sha256"]):
+            raise ValueError("hub metadata does not match the signed commit, size and SHA-256")
+    return dict(host=parsed.hostname, id=m["id"], commit=sha, path=path, size=entry["size"],
+                sha256=entry["sha256"], verification="metadata only")
+
 
 def sources_of(m):
     own = sorted((s for s in m["sources"] if s.get("url")), key=lambda s: (s["priority"], s["url"]))
@@ -127,7 +161,9 @@ def cmd_get(a):
             url = s["url"] + urllib.parse.quote(f["path"])
             part = target + ".part"
             try: download(url, part, f["size"])
-            except (urllib.error.URLError, OSError) as e: print(f"  source failed ({e}); next"); continue
+            except (urllib.error.URLError, OSError, HTTPException) as e:
+                print(f"  source failed ({e}); next")
+                continue
             if file_ok(part, f):
                 os.replace(part, target)
                 if s.get("type") == "mirror": print(f"  from mirror {urllib.parse.urlsplit(url).netloc}")
@@ -555,12 +591,75 @@ def cmd_whoami(a):
 
 def cmd_repo_create(a):
     ns, name = split_repo(a.repo)
-    try: r = call_json("POST", "/api/repos/create", need_token(), {"name": name, "type": a.type})
+    hidden = getattr(a, "private", False)
+    token = need_token()
+    try:
+        payload = {"name": name, "type": a.type, "organization": ns}
+        if hidden:
+            access = call_json("GET", "/api/fw/v1/account", token).get("storage_access") or {}
+            if access.get("private_repos_enabled") is not True:
+                print("Private creation is unavailable. No repository created.", file=sys.stderr)
+                return 1
+            payload["private"] = True
+        r = call_json("POST", "/api/repos/create", token, payload)
     except ApiError as e:
-        if e.status == 409: print(f"{a.repo} already exists."); return 0
+        if e.status == 409 and not hidden and isinstance(e.body, dict) and (e.body.get("url") or e.body.get("error") == "exists"): print(f"{a.repo} already exists."); return 0
         print(f"fw repo create: {e}", file=sys.stderr); return 1
+    if hidden:
+        if r.get("private") is not True or not re.fullmatch(r"rp_[A-Za-z0-9]+", r.get("id") or ""):
+            print("Server did not confirm private visibility. Stop and check the account.", file=sys.stderr)
+            return 1
+        print(f"created private repo {a.repo} ({r['id']})")
+        return 0
     print(f"created {a.repo}: {r.get('url')}")
     return 0
+
+def cmd_private_files(a):
+    if not re.fullmatch("rp_[A-Za-z0-9]+", a.repo_id):
+        print("expected a stable repository ID", file=sys.stderr)
+        return 2
+    if (a.path is None) != (a.output is None):
+        print("supply both --path and --output for a download", file=sys.stderr)
+        return 2
+    route = "/api/fw/v1/repos/" + a.repo_id + "/files"
+    token = need_token()
+    try:
+        head = call_json("GET", route, token)
+        if head["id"] != a.repo_id or not re.fullmatch("[0-9a-f]{40}", head["commit"]):
+            raise ValueError("unexpected repository or commit")
+        if a.path is None:
+            print(json.dumps(head, ensure_ascii=True))
+            return 0
+        files = [f for f in head["files"] if f["path"] == a.path]
+        if len(files) != 1:
+            raise ValueError("expected one matching file")
+        entry = files[0]
+        if not re.fullmatch("[0-9a-f]{64}", entry["sha256"]) or type(entry["size"]) is not int or entry["size"] < 0:
+            raise ValueError("invalid file metadata")
+        if os.path.lexists(a.output):
+            raise ValueError("choose an unused output path")
+        link = call_json("POST", route, token, {"commit": head["commit"], "path": a.path})
+        if link["commit"] != head["commit"] or any(link[k] != entry[k] for k in ("path", "size", "sha256")):
+            raise ValueError("file changed during download request")
+        url = urllib.parse.urlsplit(link["href"])
+        if (url.scheme != "https" or url.username is not None or not url.hostname
+                or not url.hostname.endswith(".r2.cloudflarestorage.com")):
+            raise ValueError("unexpected download origin")
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(a.output))) as tmp:
+            part = os.path.join(tmp, "download")
+            # The separate storage request gets only the time-limited URL.
+            download(link["href"], part, entry["size"])
+            if not file_ok(part, entry):
+                raise ValueError("private file checksum failed")
+            os.chmod(part, 0o600)
+            os.link(part, a.output)
+        print("private file size and SHA-256 verified")
+        return 0
+    except (ApiError, OSError, HTTPException, ValueError, KeyError, TypeError):
+        # Never print exceptions containing a storage capability or private path.
+        print("Private file unavailable. Check account access, scan status and output path.", file=sys.stderr)
+        return 1
+
 
 def list_files(root):
     out = []
@@ -668,11 +767,21 @@ def cmd_upload(a):
     if not files: print("fw upload: the folder has no files.", file=sys.stderr); return 2
     seg = {"model": "models", "dataset": "datasets"}[a.type]
     lfs_prefix = "" if a.type == "model" else "datasets/"
+    private_id = getattr(a, "private_repo", None)
+    scope = ""
     try:
+        if private_id is not None:
+            if not re.fullmatch(r"rp_[A-Za-z0-9]+", private_id):
+                raise ValueError("expected a private repository ID")
+            repos = call_json("GET", "/api/fw/v1/repos", token)["repos"]
+            if not any(r.get("private") is True and r.get("id") == private_id and r["name"] == a.repo
+                       and r["type"] == a.type and r["status"] != "removed" for r in repos):
+                raise ValueError("private repository identity or visibility mismatch")
+            scope = "?private_repo=" + private_id
         samples = []
         for rel, full in files:
             with open(full, "rb") as f: samples.append({"path": rel, "size": os.path.getsize(full), "sample": base64.b64encode(f.read(512)).decode()})
-        pre = call_json("POST", f"/api/{seg}/{ns}/{name}/preupload/main", token, {"files": samples})
+        pre = call_json("POST", f"/api/{seg}/{ns}/{name}/preupload/main{scope}", token, {"files": samples})
         mode = {f["path"]: f for f in pre.get("files", [])}
         lfs, regular = {}, []
         for rel, full in files:
@@ -683,7 +792,7 @@ def cmd_upload(a):
         print(f"{len(lfs) + len(regular)} file(s): {len(lfs)} large, {len(regular)} small.")
         if lfs:
             objs = {oid: size for oid, size, _ in lfs.values()}
-            batch = call_json("POST", f"/{lfs_prefix}{ns}/{name}.git/info/lfs/objects/batch", token,
+            batch = call_json("POST", f"/{lfs_prefix}{ns}/{name}.git/info/lfs/objects/batch{scope}", token,
                 {"operation": "upload", "transfers": ["basic", "multipart"], "hash_algo": "sha256", "objects": [{"oid": k, "size": v} for k, v in objs.items()]}, LFS, LFS)
             by_oid = {o["oid"]: o for o in batch.get("objects", [])}
             for rel, (oid, size, full) in lfs.items():
@@ -702,7 +811,7 @@ def cmd_upload(a):
             with open(full, "rb") as f: lines.append({"key": "file", "value": {"path": rel, "content": base64.b64encode(f.read()).decode(), "encoding": "base64"}})
         for rel, (oid, size, _f) in lfs.items(): lines.append({"key": "lfsFile", "value": {"path": rel, "algo": "sha256", "oid": oid, "size": size}})
         body = ("\n".join(json.dumps(l) for l in lines) + "\n").encode()
-        _, _, raw = http("POST", f"{ORIGIN}/api/{seg}/{ns}/{name}/commit/main", token, body, {"Accept": "application/json"}, "application/x-ndjson")
+        _, _, raw = http("POST", f"{ORIGIN}/api/{seg}/{ns}/{name}/commit/main{scope}", token, body, {"Accept": "application/json"}, "application/x-ndjson")
         res = json.loads(raw) if raw else {}
     except ApiError as e:
         print(f"fw upload: {e}", file=sys.stderr); return 1
@@ -723,6 +832,8 @@ def cmd_repo_status(a):
     if a.repo: repos = [r for r in repos if r["name"] == a.repo]
     if not repos: print("no repos" + (f" named {a.repo}" if a.repo else "") + " yet."); return 1 if a.repo else 0
     for r in repos:
+        if r.get("private"):
+            print(f"private  {r['id']}")
         s = r["scans"]
         print(f"{r['name']}  {r['type']}  {r['status']}  {human(r['bytes'])}")
         print(f"  scans: {s['clean']} clean, {s['scanning'] + s['queued']} waiting, {s['held']} held, {s['error']} error" + (f" ({', '.join(s['held_codes'])})" if s.get("held_codes") else ""))
@@ -731,6 +842,11 @@ def cmd_repo_status(a):
 def main(argv=None):
     global ORIGIN
     ap = argparse.ArgumentParser(prog="fw"); sub = ap.add_subparsers(dest="cmd", required=True)
+    probe = sub.add_parser("mirror-check", help="compare Hub HEAD metadata with a signed manifest")
+    probe.add_argument("manifest")
+    probe.add_argument("path", help="exact file path from the signed manifest")
+    probe.add_argument("--mirror", dest="hub", required=True, help="HTTPS Hub endpoint")
+    probe.add_argument("--pubkey", default=DEFAULT_PUB)
     inspect = sub.add_parser("inspect", help="inspect local GGUF or Safetensors metadata offline")
     inspect.add_argument("file")
     appeal = sub.add_parser("appeal", help="check a removal appeal or file it with --file")
@@ -752,14 +868,30 @@ def main(argv=None):
     lg = sub.add_parser("login", help="save an alt_ key with the freeweights.write scope"); lg.add_argument("--token", help="the key (otherwise prompted, or read from $FW_TOKEN)")
     wh = sub.add_parser("whoami", help="show the account the saved key belongs to")
     rp = sub.add_parser("repo", help="create a repo or read its scan status"); rps = rp.add_subparsers(dest="repo_cmd", required=True)
-    rc = rps.add_parser("create", help="create a public repo under your handle"); rc.add_argument("repo", help="<handle>/<name>"); rc.add_argument("--type", choices=["model", "dataset"], default="model")
+    rc = rps.add_parser("create", help="create a repo under your handle (public by default)"); rc.add_argument("repo", help="<handle>/<name>"); rc.add_argument("--type", choices=["model", "dataset"], default="model")
+    rc.add_argument("--private", action="store_true", help="require personal private storage")
+    pf = rps.add_parser("files", help="list or download a private file from the current scanned commit")
+    pf.add_argument("repo_id")
+    pf.add_argument("--path")
+    pf.add_argument("--output")
     rs = rps.add_parser("status", help="state of your repos and their scans"); rs.add_argument("repo", nargs="?", help="<handle>/<name> (default: all)")
     up = sub.add_parser("upload", help="upload a folder to a repo you own"); up.add_argument("dir"); up.add_argument("repo", help="<handle>/<name>")
+    up.add_argument("--private-repo", help="require this private repository ID at every upload step")
     up.add_argument("--type", choices=["model", "dataset"], default="model"); up.add_argument("--message", default="Upload with fw")
-    for p in (lg, wh, rc, rs, up): p.add_argument("--origin", help="server (default: $FREEWEIGHTS_URL or https://freeweights.allternit.com)")
+    for p in (lg, wh, rc, rs, pf, up): p.add_argument("--origin", help="server (default: $FREEWEIGHTS_URL or https://freeweights.allternit.com)")
     a = ap.parse_args(argv)
     if getattr(a, "origin", None): ORIGIN = a.origin.rstrip("/")
     MIRRORS.extend(u.rstrip("/") for u in getattr(a, "mirror", []) if u)
+    if a.cmd == "mirror-check":
+        try:
+            with tempfile.TemporaryDirectory(prefix="fw-") as work:
+                with contextlib.redirect_stdout(sys.stderr):
+                    manifest, _, _ = load_manifest(a.manifest, work, a.pubkey, False)
+                print(json.dumps(check_mirror(manifest, a.hub, a.path), sort_keys=True))
+            return 0
+        except (OSError, ValueError, KeyError, HTTPException) as e:
+            print(f"fw mirror-check: {e}", file=sys.stderr)
+            return 1
     if a.cmd == "inspect":
         from freeweights_cli.inspect_weights import inspect_file
         try:
@@ -785,7 +917,7 @@ def main(argv=None):
         except (ApiError, OSError, ValueError, KeyError) as e:
             print(f"fw appeal: {e}", file=sys.stderr)
             return 1
-    if a.cmd == "repo": return {"create": cmd_repo_create, "status": cmd_repo_status}[a.repo_cmd](a)
+    if a.cmd == "repo": return {"create": cmd_repo_create, "status": cmd_repo_status, "files": cmd_private_files}[a.repo_cmd](a)
     return {"login": cmd_login, "whoami": cmd_whoami, "upload": cmd_upload, "get": cmd_get, "verify": cmd_verify, "info": cmd_info, "search": cmd_search, "run": cmd_run}[a.cmd](a)
 
 if __name__ == "__main__": sys.exit(main())

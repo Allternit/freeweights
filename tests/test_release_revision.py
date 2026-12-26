@@ -51,3 +51,25 @@ class Replacement(unittest.TestCase):
         for bad in [[new,new], [dict(new,path="../config.json")], [dict(new,path="/absolute")]]:
             with self.assertRaises(ValueError):
                 revision.file_diff([old],bad)
+
+
+class Policy(unittest.TestCase):
+    def test_additive_update(self):
+        import sqlite3
+        from revision_policy import statements, digest
+        pin = dict(id="Lab/One", sha="a"*40, fingerprint="b"*64)
+        old = "c"*64
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE publication_policy(key TEXT PRIMARY KEY)")
+        sql = statements(pin, old)
+        db.executescript(sql)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM publication_policy").fetchone()[0], 0)
+        baseline = {"listed:lab/one", "id:"+digest(b"lab/one"), "set:"+old, "hash:blocked"}
+        db.executemany("INSERT INTO publication_policy VALUES(?)", [(k,) for k in baseline])
+        db.executescript(sql)
+        db.executescript(sql)
+        db.executescript(statements(pin, pin["fingerprint"]))
+        self.assertEqual({r[0] for r in db.execute("SELECT key FROM publication_policy")},
+                         baseline | {"set:"+pin["fingerprint"]})
+        with self.assertRaises(ValueError):
+            statements(dict(pin, id="bad'value"), old)

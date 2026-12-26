@@ -14,6 +14,19 @@ export const appealRoute: Handler = async ({ req, env, ctx, url }, match) => {
   const db = env.ACC!;
   const repo = match[1];
   const missing = () => authErr(404, 'not_found', 'No eligible removal or appeal found.');
+  // Only the latest removal can be queried. After restoration, expose the owner's
+  // existing receipt without opening a new appeal or disclosing internal review notes.
+  if (!post) {
+    const receipt = await db.prepare(`SELECT p.id,p.status,p.created_at,p.updated_at FROM reports p
+      JOIN repos r ON r.id=?1 JOIN users u ON u.id=r.owner_user_id
+      WHERE r.source='community' AND r.owner_user_id=?2 AND u.status<>'deleted'
+        AND (r.status<>'removed' OR r.removed_reason NOT IN ('csam','owner','account_deleted'))
+        AND p.reporter_user_id=?2 AND p.target_type='repo'
+        AND p.target_id='appeal:'||r.id||':'||(SELECT MAX(a.id) FROM audit_log a
+          WHERE a.target_type='repo' AND a.action='repo.remove' AND a.target_id=r.id)`)
+      .bind(repo, c.userId).first();
+    return receipt ? authJson(receipt) : missing();
+  }
   const event = await db.prepare(`SELECT a.id, a.created_at FROM audit_log a
     JOIN repos r ON r.id=a.target_id JOIN users u ON u.id=r.owner_user_id
     WHERE a.target_type='repo' AND a.action='repo.remove' AND a.target_id=?1
@@ -27,7 +40,6 @@ export const appealRoute: Handler = async ({ req, env, ctx, url }, match) => {
     .bind(c.userId, target).first<{id:string;status:string;created_at:string;updated_at:string}>();
   const current = await lookup();
   if (current) return authJson(current);
-  if (!post) return missing();
   const b = await readJson<{body?:unknown}>(req, 32 * 1024);
   if (typeof b?.body !== 'string' || !b.body.trim() || b.body.length > 5000) {
     return authErr(400, 'bad_request', 'Explain the appeal in 1 to 5000 characters.');

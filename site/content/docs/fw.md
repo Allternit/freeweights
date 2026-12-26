@@ -112,8 +112,30 @@ For an interrupted multipart upload, check `fw repo status <handle>/<name>` firs
 
 ## Inspect local weights
 
-Run `fw inspect model.safetensors` to check the header and byte layout of supported tensor types. The header limit is 32 MiB. For little-endian GGUF v2 and v3, `fw inspect model.gguf` reads only the prefix and declared counts. Neither check verifies the contents. Use `fw verify` with the signed manifest to verify file bytes.
+Run `fw inspect model.safetensors` to check the header and byte layout of supported tensor types. The header limit is 32 MiB. For little-endian GGUF v2 and v3, `fw inspect model.gguf` checks the metadata directory, tensor names, dimensions, block sizes, alignment and file boundaries. It reports element and type counts. The 32 MiB directory limit, nested arrays, unknown tensor types and nonstandard layouts can cause inspection to stop. Neither check verifies the contents. Use `fw verify` with the signed manifest to verify file bytes.
 
 ## Appeal a repository removal
 
-Use the repository ID from the account API. Save your explanation as a UTF-8 text file, then submit it with `fw appeal rp_EXAMPLE --file appeal.txt`. Omit the file to check status. Keep access keys and sensitive content out of the explanation. One appeal is accepted per eligible removal within 30 days. The appeal goes to human review. It cannot restore files automatically. For legal notices or an inaccessible account, see [Takedowns](/docs/takedowns/).
+Use the repository ID from the account API. Save your explanation as a UTF-8 text file, then submit it with `fw appeal rp_EXAMPLE --file appeal.txt`. Omit the file to check status. The owner can still check the latest receipt after restoration. A later removal starts a separate review. Keep access keys and sensitive content out of the explanation. One appeal is accepted per eligible removal within 30 days. The appeal goes to human review. It cannot restore files automatically. For legal notices or an inaccessible account, see [Takedowns](/docs/takedowns/).
+
+## Check a mirror
+
+Run `fw mirror-check org/model model.safetensors --mirror https://hub.example.org` with an exact path from the signed manifest. This checks direct HTTPS response headers at the pinned commit without downloading weights. A successful check confirms metadata only. Verify actual bytes with `fw verify`. Interrupted transfers keep a partial file for the next source or retry.
+
+## Concurrent account changes
+
+If another client changes a repository while you rename or delete it, refresh the repository list before retrying. A creation request that loses the last available slot may be refused even when an earlier quota check showed room. Check the account and daily limits before retrying. Private repositories do not have public page links.
+
+### Personal private storage
+
+Private storage is disabled by default. When your account has access, use the ID returned by creation in place of `rp_ID`. Check the ID again with `fw repo status` after a rename.
+
+```sh
+fw repo create handle/project --private
+fw upload ./folder handle/project --private-repo rp_ID
+fw repo status handle/project
+fw repo files rp_ID
+fw repo files rp_ID --path README.md --output ./saved.md
+```
+
+Visibility is fixed at creation. Keep the private flag on every upload, including retries. The file list shows the last scanned commit. The download verifies size and SHA-256 and requires an unused destination. Removed repositories stop issuing links. Existing links may work for up to five minutes.
