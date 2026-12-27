@@ -268,7 +268,8 @@ test('method routing: 405 with Allow, write routes check the credential, preflig
   assert.match(rules.message, /upload rules/);
   await refused(await A('/api/repos/create', { method: 'POST', ...bearer(clerkJwt()), body: JSON.stringify({ name: 'm', private: true }) }), 402, 'perk_required');
   await refused(await A('/datasets/org/name.git/info/lfs/objects/batch', { method: 'POST', ...bearer(clerkJwt()) }), 404, 'repo_not_found');
-  await refused(await A('/api/models/org/name/like', { method: 'DELETE', ...bearer(clerkJwt()) }), 501, 'not_implemented');
+  await refused(await A('/api/models/org/name/like', { method: 'DELETE' }), 401, 'auth_required');
+  await refused(await A('/api/models/org/name/like', { method: 'DELETE', ...bearer(clerkJwt()) }), 404, 'not_found');
   await refused(await A('/api/collections', { method: 'POST', ...bearer(clerkJwt()) }), 501, 'not_implemented');
   await refused(await A('/api/models/org/name/xet-write-token/main', bearer('alt_goodkey123')), 501, 'xet_not_supported');
 
