@@ -541,9 +541,9 @@ class ApiError(Exception):
 
 def http(method, url, token=None, body=None, headers=None, ctype=None):
     h = {**UA, **(headers or {})}
-    if token: h["Authorization"] = "Bearer " + token
     if ctype: h["Content-Type"] = ctype
     req = urllib.request.Request(url, data=body, headers=h, method=method)
+    if token: req.add_unredirected_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(req, timeout=120) as r: return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
@@ -839,9 +839,55 @@ def cmd_repo_status(a):
         print(f"  scans: {s['clean']} clean, {s['scanning'] + s['queued']} waiting, {s['held']} held, {s['error']} error" + (f" ({', '.join(s['held_codes'])})" if s.get("held_codes") else ""))
     return 0
 
+def cmd_community(a):
+    action, target = a.action, a.target
+    method, body, token = "GET", None, None
+    try:
+        if action in ("like", "unlike", "likers"):
+            if a.org:
+                raise ValueError("use --dataset for dataset repositories")
+            owner, name = split_repo(target)
+            if not all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]*", part) for part in (owner, name)):
+                raise ValueError("invalid repository name")
+            kind = "datasets" if a.dataset else "models"
+            route = f"/api/{kind}/{owner}/{name}/" + ("likers" if action == "likers" else "like")
+            method = {"like": "POST", "unlike": "DELETE", "likers": "GET"}[action]
+        else:
+            if a.dataset or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{1,41}", target):
+                raise ValueError("supply a user or organization handle")
+            if action in ("follow", "unfollow"):
+                route = "/api/fw/v1/follows"
+                method = "POST" if action == "follow" else "DELETE"
+                body = {"target": {"type": "org" if a.org else "user", "name": target}}
+            else:
+                if a.org and action in ("following", "likes"):
+                    raise ValueError("this list requires a user handle")
+                group = "organizations" if a.org or action == "members" else "users"
+                route = f"/api/{group}/{target}/{action}"
+        if a.offset is not None:
+            if a.offset < 0 or method != "GET" or action == "overview":
+                raise ValueError("--offset requires a list and a nonnegative number")
+            route += f"?offset={a.offset}"
+        if method != "GET":
+            token = need_token()
+        result = call_json(method, route, token, body)
+        print(json.dumps(result, ensure_ascii=True))
+        return 0
+    except (ApiError, OSError, HTTPException, ValueError) as exc:
+        print(f"fw community: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv=None):
     global ORIGIN
     ap = argparse.ArgumentParser(prog="fw"); sub = ap.add_subparsers(dest="cmd", required=True)
+    social = sub.add_parser("community", help="view profiles or manage public likes and follows")
+    social.add_argument("action", choices=["overview", "members", "followers", "following", "likes", "likers",
+                                           "follow", "unfollow", "like", "unlike"])
+    social.add_argument("target", help="handle or owner/repository")
+    social.add_argument("--org", action="store_true", help="organization handle")
+    social.add_argument("--dataset", action="store_true", help="dataset repository")
+    social.add_argument("--offset", type=int, help="skip this many rows when reading lists")
     probe = sub.add_parser("mirror-check", help="compare Hub HEAD metadata with a signed manifest")
     probe.add_argument("manifest")
     probe.add_argument("path", help="exact file path from the signed manifest")
@@ -882,6 +928,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if getattr(a, "origin", None): ORIGIN = a.origin.rstrip("/")
     MIRRORS.extend(u.rstrip("/") for u in getattr(a, "mirror", []) if u)
+    if a.cmd == "community": return cmd_community(a)
     if a.cmd == "mirror-check":
         try:
             with tempfile.TemporaryDirectory(prefix="fw-") as work:
