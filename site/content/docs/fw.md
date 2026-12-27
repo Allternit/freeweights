@@ -154,3 +154,11 @@ fw community likers owner/dataset --dataset
 ```
 
 Following and liking are public actions. Sign in with an active account and a key with `freeweights.write`. Use `fw community follow handle` or `fw community follow organization --org`. Use `fw community like owner/model` to like a model. Replace the action with `unfollow` or `unlike` to reverse it.
+
+### Check access, rename or delete
+
+Run `fw repo check` to check the scanner, upload limits, account scope, rules and server support without creating anything. A successful check cannot reserve a daily slot. Use `fw login --require-write` to verify account-wide write scope before saving a new key. Enter the key at the hidden prompt.
+
+Run `fw repo status handle/project` and confirm the repository ID and visibility. Rename with `fw repo rename handle/project new-name --id rp_ID`. The repository keeps its ID and remains under the same owner.
+
+**Deletion removes access and schedules file cleanup.** To delete only the repository with the matching ID, use `fw repo delete handle/new-name --id rp_ID`. Replace the example ID with the one you checked. Both commands refuse a reused name or an older server without ID checks. If a response is interrupted, refresh status before retrying.

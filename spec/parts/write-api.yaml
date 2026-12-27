@@ -166,11 +166,13 @@ paths:
               type: object
               required: [name]
               properties:
+                expectedRepoId: {type: string, description: Reject with 409 if the name now refers to another repository.}
                 name: {type: string}
                 organization: {type: [string, 'null'], description: Namespace; null or absent = the caller.}
                 type: {$ref: '#/components/schemas/RepoTypeSingular'}
       responses:
-        '200': {description: Deleted.}
+        '200': {description: Deleted. The response includes deletedRepoId.}
+        '409': {$ref: '#/components/responses/Conflict'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -187,6 +189,7 @@ paths:
               type: object
               required: [fromRepo, toRepo]
               properties:
+                expectedRepoId: {type: string, description: Reject with 409 if the name now refers to another repository.}
                 fromRepo: {type: string, description: namespace/name}
                 toRepo: {type: string, description: namespace/name}
                 type: {$ref: '#/components/schemas/RepoTypeSingular'}
@@ -1383,6 +1386,7 @@ paths:
                 type: object
                 required: [repos, source, section]
                 properties:
+                  supports_expected_repo_id: {type: boolean, description: Require true before relying on expectedRepoId.}
                   repos: {type: array, items: {$ref: '#/components/schemas/MyRepo'}}
                   source: {const: community}
                   section: {const: alt.freeweights.community}

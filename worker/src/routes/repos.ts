@@ -145,7 +145,7 @@ const changedRepo = () => fwErr(409, 'conflict', 'The repo changed. Refresh your
 export const deleteRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () => {
   const c = await writer(req, env, url, ctx);
   if (c instanceof Response) return c;
-  const b = await readJson<{ name?: unknown; organization?: unknown; type?: unknown }>(req);
+  const b = await readJson<{ expectedRepoId?: unknown; name?: unknown; organization?: unknown; type?: unknown }>(req);
   if (!b || !validName(b.name)) return badRequest('Send {"name": "<repo>", "type": "model"|"dataset"}.');
   const kind = kindOf(typeof b.type === 'string' ? b.type : null);
   if (!kind) return badRequest('type is model or dataset.');
@@ -154,6 +154,8 @@ export const deleteRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () 
   const ns = typeof b.organization === 'string' && b.organization ? b.organization : g.user.handle;
   const repo = await writableRepo(env, c, kind, ns, b.name, false);
   if (repo instanceof Response) return repo;
+  // A name can already belong to a different repository before this request starts.
+  if (b?.expectedRepoId !== undefined && b.expectedRepoId !== repo.id) return changedRepo();
 
   const acc = env.ACC!;
   const { results: open } = await acc.prepare("SELECT r2_key, r2_upload_id FROM uploads WHERE repo_id = ?1 AND transfer = 'multipart' AND status = 'pending' AND r2_upload_id != '' LIMIT 20")
@@ -174,7 +176,7 @@ export const deleteRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () 
   // page cleanup on uploads still counted) never sees this repo again.
   ctx.waitUntil(reconcilePages(env, repo).catch(notePause));
   ctx.waitUntil(purge(env, repo.id, open || []).catch(notePause));
-  return authJson({});
+  return authJson({ deletedRepoId: repo.id });
 });
 
 /** Deletes a repo's objects (blobs, trees) from all configured buckets, and aborts open multiparts. */
@@ -198,7 +200,7 @@ export async function purge(env: Env, repoId: string, open: { r2_key: string; r2
 export const moveRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () => {
   const c = await writer(req, env, url, ctx);
   if (c instanceof Response) return c;
-  const b = await readJson<{ fromRepo?: unknown; toRepo?: unknown; type?: unknown }>(req);
+  const b = await readJson<{ expectedRepoId?: unknown; fromRepo?: unknown; toRepo?: unknown; type?: unknown }>(req);
   const from = splitId(b?.fromRepo), to = splitId(b?.toRepo);
   if (!from || !to) return badRequest('Send {"fromRepo": "<you>/<name>", "toRepo": "<you>/<new name>"}.');
   const kind = kindOf(typeof b?.type === 'string' ? b.type : null);
@@ -207,6 +209,8 @@ export const moveRepoRoute: Handler = ({ req, env, ctx, url }) => d1(async () =>
   if (g instanceof Response) return g;
   const repo = await writableRepo(env, c, kind, from[0], from[1], false);
   if (repo instanceof Response) return repo;
+  // A name can already belong to a different repository before this request starts.
+  if (b?.expectedRepoId !== undefined && b.expectedRepoId !== repo.id) return changedRepo();
   if (!sameNs(to[0], g.user.handle)) return orgsClosed();
   if (to[1] === repo.name) return authJson({ url: repoUrl(url.origin, kind, g.user.handle, to[1]) });
   const there = await findRepo(env, kind, g.user.handle, to[1]);
@@ -320,5 +324,5 @@ export const listMyReposRoute: Handler = ({ req, env, ctx, url }) => d1(async ()
       source: 'community' as const, section: 'alt.freeweights.community' as const,
     };
   });
-  return authJson({ repos: out, source: 'community', section: 'alt.freeweights.community' }, 200, { 'cache-control': 'private, no-store' });
+  return authJson({ repos: out, supports_expected_repo_id: true, source: 'community', section: 'alt.freeweights.community' }, 200, { 'cache-control': 'private, no-store' });
 });
