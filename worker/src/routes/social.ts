@@ -67,7 +67,7 @@ export const followsRoute: Handler = c => d1(async () => {
   const guard = `id=?3 AND EXISTS (SELECT 1 FROM users WHERE id=?1 AND ${active})`;
   const sql = add ? `INSERT OR IGNORE INTO follows(follower_id,${column}) SELECT ?1,id FROM (${lookup}) WHERE ${guard}`
     : `DELETE FROM follows WHERE follower_id=?1 AND ${column} IN (SELECT id FROM (${lookup}) WHERE ${guard})`;
-  const [, result] = await db.batch([
+  const [, result] = await db.batch<{linked:number}>([
     db.prepare(sql).bind(a.id, target.name, subject.id),
     db.prepare(`SELECT EXISTS(SELECT 1 FROM follows WHERE follower_id=?1 AND ${column}=?2) AS linked`).bind(a.id,subject.id),
   ]);
@@ -142,7 +142,7 @@ export const likesRoute: Handler = (c,m) => d1(async () => {
       WHERE l.repo_id=? AND u.status='active' ORDER BY u.handle LIMIT 101 OFFSET ?`).bind(repo.id,offset).all()).results);
   }
   const add = c.req.method === 'POST';
-  const [, , state] = await db.batch([
+  const [, , state] = await db.batch<{liked:number}>([
     add ? db.prepare(`INSERT OR IGNORE INTO likes(user_id,repo_id) SELECT ?1,r.id FROM repos r
       WHERE r.id=?2 AND ${visible} AND EXISTS (SELECT 1 FROM users WHERE id=?1 AND status='active')`).bind(a.id,repo.id)
       : db.prepare('DELETE FROM likes WHERE user_id=? AND repo_id=?').bind(a.id,repo.id),
