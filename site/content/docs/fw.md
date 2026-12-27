@@ -139,3 +139,18 @@ fw repo files rp_ID --path README.md --output ./saved.md
 ```
 
 Visibility is fixed at creation. Keep the private flag on every upload, including retries. The file list shows the last scanned commit. The download verifies size and SHA-256 and requires an unused destination. Removed repositories stop issuing links. Existing links may work for up to five minutes.
+
+### Profiles, follows and likes
+
+On a server with community support, look up public profiles without signing in. Use `--offset 100` to read the next page of a list.
+
+```sh
+fw community overview handle
+fw community members organization
+fw community followers handle
+fw community following handle
+fw community likes handle
+fw community likers owner/dataset --dataset
+```
+
+Following and liking are public actions. Sign in with an active account and a key with `freeweights.write`. Use `fw community follow handle` or `fw community follow organization --org`. Use `fw community like owner/model` to like a model. Replace the action with `unfollow` or `unlike` to reverse it.

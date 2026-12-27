@@ -13,6 +13,7 @@ import { communityIndexRoute } from '../pages/community-index';
 import { pagesRoute } from './pages';
 import { resolveRoute } from './resolve';
 import { whoamiRoute } from './whoami';
+import { followsRoute, likesRoute, profileRoute } from './social';
 import { accountRoute } from './account';
 import { privateFilesRoute } from './private-files';
 import { appealRoute } from './appeals';
@@ -54,6 +55,9 @@ const datasetOnly = (handler: Handler): Handler => (c, m) => {
 };
 
 export const ROUTES: Route[] = [
+  route(/^\/api\/(users)\/([^/]+)\/(overview|followers|following|likes)$/, profileRoute),
+  route(/^\/api\/(organizations)\/([^/]+)\/(overview|followers|members)$/, profileRoute),
+  route(new RegExp(`${REPO}/likers$`), likesRoute),
   // community repos (routes/community-read.ts); each declines for a catalog id, so the catalog rows below answer as before
   route(/^\/api\/(models|datasets)\/([^/]+)\/([^/]+)\/tree\/([^/]+)(?:\/(.+))?$/, communityTreeRoute),
   route(/^\/api\/(models|datasets)\/([^/]+)\/([^/]+)\/commits\/([^/]+)$/, communityCommitsRoute),
@@ -94,7 +98,7 @@ export const ROUTES: Route[] = [
   W(new RegExp(`${REPO}/xet-write-token/([^/]+)$`), ['GET'], xetWrite),
   W(new RegExp(`${REPO}/discussions$`), P),
   W(new RegExp(`${REPO}/discussions/(\\d+)/(comment|status|title|merge)$`), P),
-  W(new RegExp(`${REPO}/like$`), ['POST', 'DELETE']),
+  W(new RegExp(`${REPO}/like$`), ['POST', 'DELETE'], likesRoute),
   W(/^\/(?:(datasets|spaces|apps)\/)?([^/]+)\/([^/]+)\.git\/info\/lfs\/objects\/batch$/, P, lfsBatchRoute),
   W(/^\/api\/fw\/v1\/lfs\/([^/]+)\/(complete|verify)$/, P, lfsFinishRoute),
   W(/^\/api\/collections$/, P),
@@ -107,7 +111,7 @@ export const ROUTES: Route[] = [
   W(/^\/api\/fw\/v1\/account$/, ['GET', 'POST', 'PATCH', 'DELETE'], accountRoute),
   W(/^\/api\/fw\/v1\/repos$/, ['GET', 'HEAD'], listMyReposRoute),
   W(/^\/api\/fw\/v1\/repos\/(rp_[0-9A-Za-z]+)\/files$/, ['GET', 'POST'], privateFilesRoute),
-  W(/^\/api\/fw\/v1\/follows$/, ['GET', 'POST', 'DELETE']),
+  W(/^\/api\/fw\/v1\/follows$/, ['GET', 'POST', 'DELETE'], followsRoute),
   W(/^\/api\/fw\/v1\/posts$/, P),
   W(/^\/api\/fw\/v1\/posts\/([^/]+)$/, ['DELETE']),
   W(/^\/api\/fw\/v1\/papers\/([^/]+)\/vote$/, ['POST', 'DELETE']),

@@ -139,6 +139,9 @@ export const accountRoute: Handler = async ({ req, env, ctx, url }) => {
       // until the files are deleted (admin repo purge, or the sweep), then usage reconcile releases them.
       env.ACC!.prepare("UPDATE repos SET status = 'removed', removed_reason = 'account_deleted', namespace = ?2, updated_at = ?3 WHERE owner_user_id = ?1 AND status <> 'removed'").bind(a.userId, tomb, now),
       env.ACC!.prepare("UPDATE repos SET namespace = ?2, updated_at = ?3 WHERE owner_user_id = ?1 AND removed_reason IN ('owner', 'account_deleted') AND namespace <> ?2").bind(a.userId, tomb, now),
+      env.ACC!.prepare('DELETE FROM follows WHERE follower_id=?1 OR followee_user_id=?1').bind(a.userId),
+      env.ACC!.prepare('UPDATE repos SET likes=MAX(0,likes-1) WHERE id IN (SELECT repo_id FROM likes WHERE user_id=?)').bind(a.userId),
+      env.ACC!.prepare('DELETE FROM likes WHERE user_id=?').bind(a.userId),
       env.ACC!.prepare('DELETE FROM webhooks WHERE owner_user_id = ?1').bind(a.userId),
       env.ACC!.prepare("DELETE FROM org_members WHERE user_id = ?1 AND source = 'local'").bind(a.userId),
       env.ACC!.prepare("UPDATE users SET status = 'deleted', handle = ?2, name = NULL, avatar_url = NULL, bio = NULL, homepage = NULL, updated_at = ?3 WHERE id = ?1").bind(a.userId, tomb, now),

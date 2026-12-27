@@ -303,7 +303,7 @@ checks the credential and then answers 501 `not_implemented`.
 Any Allternit account with a handle can create a public model or dataset repo under its own handle and
 upload to it through the Hugging Face path (`HF_HUB_DISABLE_XET=1`), the `fw` CLI or the site. Every file
 is scanned before anyone can download it. Org namespaces, `app` repos, private repos, pull requests,
-discussions, likes, follows, collections and webhooks are not part of the launch: each answers a clear error
+discussions, collections and webhooks are not part of the launch: each answers a clear error
 (`forbidden`, `perk_required` or `not_implemented`), never a silent success.
 
 ### 11.1 Limits
@@ -494,3 +494,9 @@ route is not a breaking change.
 ### Deletion retries
 
 Accounts migration 0004 records new owner and account deletions in the same transaction as removal. A scanner poll can reclaim one due cleanup job two hours after removal. The worker checks the stable ID and removal reason before listing the quarantine and served prefixes. A new repository at the same name has a different ID. Retries continue until both prefixes are empty. Moderation takedowns are excluded.
+
+### Public relationships
+
+The user and organization overview, follower, member, following, likes and likers routes in the write API accept anonymous reads. Responses omit identity-provider IDs and organization roles. Repository counts exclude private, gated and unpublished repositories. Lists have a page size of 100 and a Link header with the next offset when more rows are available. Continue through empty pages if a takedown hides the remaining items on a page.
+
+Follow a user or organization with POST to `/api/fw/v1/follows` and a JSON body such as `{"target":{"type":"org","name":"example"}}`. DELETE uses the same body. GET returns the caller's combined list unless a user is specified. Use POST or DELETE on a model or dataset's `/like` route to change a public like. These account actions require an active profile and account-wide write access. A repository key cannot act for a person. Deleting a profile removes its likes and both directions of follows.
