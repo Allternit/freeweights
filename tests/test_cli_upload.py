@@ -1,5 +1,6 @@
 """fw login / whoami / repo create / upload / repo status against a local fake hub (no network)."""
 import hashlib, io, json, os, stat, sys, tempfile, threading, unittest
+from unittest.mock import patch
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -149,6 +150,37 @@ class UploadCli(unittest.TestCase):
         Hub.batch_error = "over your storage cap (storage_full)"
         code, _, err = self.run_cli("upload", d2, "ada/tiny")
         self.assertEqual(code, 1); self.assertIn("storage_full", err); self.assertEqual(Hub.puts, {})
+
+    def test_interruption_resumes_only_missing_parts(self):
+        cli.write_token(KEY)
+        folder = os.path.join(self.tmp, "upload")
+        os.mkdir(folder)
+        with open(os.path.join(folder, "big.bin"), "wb") as f:
+            f.write(b"a" * 43)
+        original = cli.put_part
+        def interrupt(url, path, offset, length):
+            if offset == 8:
+                raise TimeoutError()
+            return original(url, path, offset, length)
+        with patch.object(cli, "put_part", interrupt):
+            self.assertEqual(self.run_cli("upload", folder, "ada/tiny")[0], 1)
+        self.assertFalse(Hub.commits)
+        store = os.path.join(self.tmp, "cfg", "upload-parts")
+        with open(os.path.join(store, os.listdir(store)[0])) as checkpoint:
+            self.assertEqual(set(json.load(checkpoint)), {"1", "2"})
+        self.assertEqual(self.run_cli("upload", folder, "ada/tiny")[0], 0)
+        self.assertEqual(len([p for method, p in Hub.log if method == "PUT"]), 11)
+        self.assertEqual(os.listdir(store), [])
+
+    def test_reservation_identity_and_expiry(self):
+        obj = dict(oid="a"*64, size=40)
+        url = self.origin + "/api/fw/v1/lfs/up_A/complete"
+        prev = cli.upload_checkpoint(obj, url + "?sig=one", 4)
+        self.assertEqual(prev, cli.upload_checkpoint(obj, url + "?sig=two", 4))
+        self.assertNotEqual(prev, cli.upload_checkpoint(obj, url.replace("up_A", "up_B"), 4))
+        self.assertNotEqual(prev, cli.upload_checkpoint(dict(obj, oid="b"*64), url, 4))
+        with self.assertRaises(ValueError):
+            cli.upload_checkpoint(obj, url.replace(self.origin, "https://other.example"), 4)
 
     def test_repo_status(self):
         cli.write_token(KEY)

@@ -110,12 +110,12 @@ export async function runSweep(env: Env, nowMs = Date.now()): Promise<ScanSweep>
     if (u.r2_upload_id && u.status !== 'committed') await b.resumeMultipartUpload(u.r2_key, u.r2_upload_id).abort().catch(() => {});
     await b.delete(u.r2_key);
   }
-  // A repo with nothing left to purge: delete its commit trees (both buckets) and its community page.
+  // A repo with nothing left to purge: delete its commit trees (all configured buckets) and its community page.
   let pages = false;
   for (const [repoId, u] of touched) {
     const left = await db.prepare(`SELECT 1 FROM uploads WHERE repo_id = ? AND status IN ('pending', 'uploaded', 'verified', 'committed') LIMIT 1`).bind(repoId).first();
     if (left) continue;
-    for (const b of [env.FW, env.QUARANTINE]) {
+    for (const b of [env.FW, env.QUARANTINE, env.PRIVATE]) {
       if (!b) continue;
       const l = await b.list({ prefix: `repos/${repoId}/trees/`, limit: 1000 });
       if (l.objects.length) await b.delete(l.objects.map((o) => o.key));

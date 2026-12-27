@@ -49,7 +49,7 @@ fw upload ./folder your-handle/your-model  # preupload, then storage, then one c
 fw repo status your-handle/your-model
 ```
 
-`fw upload` asks the hub which files need the large-file path, hashes them, asks for upload URLs, sends each file (large ones in parts), and then makes one commit. It stops with the hub's message if anything is refused, before it sends bytes where it can. Run it again after a fix: files the hub already has are skipped.
+`fw upload` asks the hub which files need the large-file path, hashes them, asks for upload URLs, sends each file (large ones in parts), and then makes one commit. It stops with the hub's message if anything is refused, before it sends bytes where it can. If a transfer stops, check `fw repo status` before you retry. Repeat the same upload command to skip files already stored. For multipart files, the CLI can also skip completed parts while the reservation remains active. It stores part numbers and storage ETags in the upload-parts directory beside the token file. The checkpoint contains no credentials or file contents. A new reservation or changed file starts from the first part.
 
 ## Scanning and states {#scanning}
 

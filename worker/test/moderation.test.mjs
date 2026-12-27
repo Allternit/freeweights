@@ -61,3 +61,7 @@ test('diffUsage reports only owners that differ, zeroes owners with no uploads l
   assert.deepEqual(d.changes.find((c) => c.user_id === 'c').usage, { public_bytes: 0, private_bytes: 0, quarantine_bytes: 0, repos: 0 });
   assert.equal(d.site, 15);
 });
+
+test('ordinary reports cannot reserve an appeal identity', () => {
+  assert.ok('problem' in validateReport({...good, target:{type:'repo',id:' appeal:rp_EXAMPLE:1'}}));
+});

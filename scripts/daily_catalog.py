@@ -62,29 +62,44 @@ def baseline():
                 pins[row["repo"].lower()] = row["pinned_commit"]
     for rid, history in read(CAT / "overlay/history.json").items():
         if history:
-            pins[rid.lower()] = history[0]["commit"]
+            pins.setdefault(rid.lower(), history[0]["commit"])  # Display history can lag the audited pin.
     return known, pins
 
 
-def weight_change(rec, previous):
-    # Compare hashes from the public metadata, without a weight or range request.
+def revision_evidence(rec, previous):
+    """Compare pinned file paths and LFS hashes. Never infer a docs-only edit from missing data."""
+    unknown = dict(weights="unknown")
     path = ROOT / "manifests" / (rec["id"].replace("/", "__") + ".json")
-    if not path.exists():
-        return "unknown"
+    if not previous or not path.is_file():
+        return unknown
     manifest = read(path)
-    if manifest["upstream"]["commit"] != previous:
-        return "unknown"
-    before = formats.weight_sha_set(manifest["files"])
-    after = set()
-    for f in rec["siblings"]:
-        if f["rfilename"].lower().endswith(formats.WEIGHT_EXT):
-            digest = (f.get("lfs") or {}).get("sha256")
-            if not digest:
-                return "unknown"
-            after.add(digest)
-    if not before or not after:
-        return "unknown"
-    return "changed" if before != after else "same weight hashes"
+    if (manifest.get("id", rec["id"]) != rec["id"] or manifest["upstream"]["commit"] != previous
+            or manifest["upstream"].get("repo", rec["id"]) != rec["id"]):
+        return unknown
+    extensions = formats.WEIGHT_EXT + formats.PICKLE_EXT
+    before, after = {}, {}
+    for file in manifest["files"]:
+        name = file["path"]
+        if name.lower().endswith(extensions):
+            if name in before or not file.get("lfs"):
+                return unknown
+            before[name] = file.get("sha256")
+    for file in rec.get("siblings") or []:
+        name = file["rfilename"]
+        if name.lower().endswith(extensions):
+            if name in after:
+                return unknown
+            after[name] = (file.get("lfs") or {}).get("sha256")
+    if not before or not after or any(not re.fullmatch("[0-9a-f]{64}", value or "")
+                                      for value in (*before.values(), *after.values())):
+        return unknown
+    changes = [dict(path=name, before=before.get(name), after=after.get(name))
+               for name in sorted(before.keys() | after.keys()) if before.get(name) != after.get(name)]
+    return dict(weights="changed" if changes else "same weight hashes", weight_files=changes)
+
+
+def weight_change(rec, previous):
+    return revision_evidence(rec, previous)["weights"]
 
 
 def remember(state, rows, watch, known, pins, forced, hot=None):
@@ -217,7 +232,9 @@ def classify_queue(state, known, pins, watch, decisions):
             v["relation"]["parent"] = parent
         e = entry(rec, v, section)
         if key in known or key in pins:
-            outputs["revisions"].append(dict(previous=pins.get(key), weights=weight_change(rec, pins.get(key)), proposed=e))
+            previous = pins.get(key)
+            outputs["revisions"].append(dict(previous=previous, proposed=e,
+                                             **revision_evidence(rec, previous)))
         else:
             outputs["additions"].append(e)
     return outputs
@@ -246,7 +263,7 @@ def report(state, outputs, summary):
     lines = ["# Freeweights release review", "", f"Metadata scan started {summary['at']}.",
              "These entries are local candidates. No release or model transfer is implied.", "",
              f"**{summary['additions']} additions** · **{summary['revisions']} revised pins** · "
-             f"**{summary['weight_changes']} with changed weight hashes**", "",
+             f"**{summary['weight_changes']} with changed weight files**", "",
              f"Pending metadata checks: {summary['pending']}. Unavailable: {summary['unavailable']}.",
              f"Cloud journal through page {summary['journal_seq']} at {summary['journal_capture']}.",
              "", "## Newest candidates", "", "| Repository | Last changed | Listing | Pin |",
@@ -257,7 +274,7 @@ def report(state, outputs, summary):
         kind = "Publisher link" if row["link_only"] else "Signature required"
         lines.append(f"| [{repo}](https://huggingface.co/{repo}) | {modified(row)[:10]} | {kind} | "
                      f"`{row['pinned_commit'][:12]}` |")
-    lines.extend(["", "## Changed weight hashes", "", "| Repository | Old pin | Proposed pin |",
+    lines.extend(["", "## Changed weight files", "", "| Repository | Old pin | Proposed pin |",
                   "|---|---|---|"])
     for revision in outputs["revisions"]:
         if revision["weights"] == "changed":

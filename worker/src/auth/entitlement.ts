@@ -51,18 +51,19 @@ export const entitlementConfigured = (env: Env) => !!env.ENTITLEMENT_URL && keyS
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isPerks = (v: unknown) => isObj(v) && Object.values(v).every((x) => ['number', 'boolean', 'string'].includes(typeof x));
-const isBytes = (v: unknown) => isObj(v) && typeof v.public === 'number' && typeof v.private === 'number';
+const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const isBytes = (v: unknown) => isObj(v) && count(v.public) && count(v.private);
 
 /** Shape check of the payload, every field required (spec/accounts-v1.md section 3). */
 function shapeOk(c: Record<string, unknown>): boolean {
   return typeof c.sub === 'string' && typeof c.plan === 'string'
     && Array.isArray(c.orgs) && c.orgs.every((o) => isObj(o) && typeof o.clerk_org_id === 'string' && typeof o.slug === 'string'
       && (o.role === 'admin' || o.role === 'member') && typeof o.plan === 'string' && isPerks(o.perks) && isBytes(o.addon_bytes)
-      && (o.seats === undefined || typeof o.seats === 'number'))
+      && (o.seats === undefined || count(o.seats)))
     && isPerks(c.perks) && isBytes(c.addon_bytes)
     && Array.isArray(c.scopes) && c.scopes.every((s) => typeof s === 'string')
     && (c.cred === 'session' || c.cred === 'key')
-    && typeof c.iat === 'number' && typeof c.exp === 'number';
+    && count(c.iat) && count(c.exp);
 }
 
 /** Verifies a compact JWS claim. Returns the payload, or null for any failed check ("treated as no claim"). */
@@ -83,7 +84,8 @@ export async function verifyClaim(env: Env, jws: string, nowS = Math.floor(Date.
   const aud = payload.aud;
   if (!(aud === CLAIM_AUD || (Array.isArray(aud) && aud.includes(CLAIM_AUD)))) return null;
   if (!shapeOk(payload)) return null;
-  if ((payload.exp as number) + SKEW_S <= nowS) return null;
+  const issued = payload.iat as number, expires = payload.exp as number;
+  if (issued > nowS + SKEW_S || expires <= issued || expires + SKEW_S <= nowS) return null;
   return payload as unknown as EntitlementClaim;
 }
 

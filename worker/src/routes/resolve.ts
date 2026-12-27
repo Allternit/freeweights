@@ -1,3 +1,4 @@
+import { ROWS } from '../catalog';
 import type { Env } from '../types';
 import { addDownload, addOriginBytes, isPaidOrigin, isTakenDown, originGuardOn } from '../db';
 import { pickSource } from '../check';
@@ -36,7 +37,7 @@ async function resolve(env: Env, ctx: ExecutionContext, req: Request, id: string
     return new Response(null, { status: 200, headers });
   } else {
     ctx.waitUntil((async () => {
-      if (counts(m, f.path)) await addDownload(env, 'model', id); // once per entry download (rules.ts)
+      if (counts(m, f.path)) await addDownload(env, ROWS.get(id)?.kind === 'dataset' ? 'dataset' : 'model', id); // once per entry download (rules.ts)
       if (isPaidOrigin(env, res.url)) await addOriginBytes(env, f.size);
     })().catch(notePause));
   }

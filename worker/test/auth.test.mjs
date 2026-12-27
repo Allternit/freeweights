@@ -48,6 +48,8 @@ const claimFor = (sub, cred, scopes, extra = {}) => ({
 // ---- stand-in for clerk.allternit.com JWKS and api.allternit.com entitlement ------------------
 const SESSION = ['freeweights.read', 'freeweights.write'];
 const KEYS = {
+  alt_negative123: () => claimFor('user_Alice', 'key', SESSION, {addon_bytes:{public:0,private:-1}}),
+  alt_future1234: () => claimFor('user_Alice', 'key', SESSION, {iat:now()+300}),
   alt_goodkey123: () => claimFor('user_Alice', 'key', SESSION),
   alt_repokey123: () => claimFor('user_Alice', 'key', ['freeweights.repo:rp_abc123']),
   alt_noscope123: () => claimFor('user_Alice', 'key', []),
@@ -80,7 +82,7 @@ const server = createServer((req, res) => {
 // ---- the two Workers ----------------------------------------------------------------------------
 execFileSync('node', ['scripts/build-data.mjs'], { cwd: here, stdio: 'pipe' });
 const FILES = JSON.parse(readFileSync(join(here, '.data', 'manifest-files.json'), 'utf8'));
-const [id, mf] = Object.entries(FILES).find(([, v]) => JSON.parse(readFileSync(v.file, 'utf8')).files.some((f) => f.lfs));
+const [id, mf] = Object.entries(FILES).find(([, v]) => { const item = JSON.parse(readFileSync(v.file, 'utf8')); return item.section !== 'alt.freeweights.datasets' && item.files.some((f) => f.lfs); });
 const man = JSON.parse(readFileSync(mf.file, 'utf8'));
 const lfs = man.files.find((f) => f.lfs);
 const rpath = `/${id}/resolve/main/${lfs.path.split('/').map(encodeURIComponent).join('/')}`;
@@ -114,6 +116,11 @@ async function startWorker(port, inspector, withKey, srv) {
   wr('d1', 'execute', 'freeweights-accounts', '--local', '--command',
     "INSERT INTO users (id, handle, name, rules_accepted_at) VALUES ('user_Bob', 'bob-test', 'Bob', '2026-11-16T00:00:00Z'); " +
     "INSERT INTO repos (id, kind, source, namespace, name, owner_user_id) VALUES ('rp_BOBMODEL', 'model', 'community', 'bob-test', 'm', 'user_Bob')");
+  wr('d1', 'execute', 'freeweights-accounts', '--local', '--command',
+    "INSERT INTO repos (id,kind,source,namespace,name,owner_user_id,status,removed_reason) VALUES " +
+    "('rp_abc123','model','community','alice-test','first','user_Alice','removed','spam')," +
+    "('rp_SECOND','model','community','alice-test','second','user_Alice','draft',NULL);" +
+    "INSERT INTO audit_log (action,target_type,target_id) VALUES ('repo.remove','repo','rp_abc123')");
   wr('r2', 'object', 'put', `freeweights/manifests/${id}.json`, '--local', '--file', mf.file, '--content-type', 'application/json');
   const bobPage = join(dir, 'bob-page.html'); writeFileSync(bobPage, '<!doctype html><title>bob-test/m</title>');
   wr('r2', 'object', 'put', 'freeweights/alt.freeweights.community/bob-test/m/index.html', '--local', '--file', bobPage, '--content-type', 'text/html; charset=utf-8');
@@ -204,6 +211,7 @@ test('alt_ keys: whoami as an access token with the right role; revoked key 401;
   assert.equal(fg.auth.accessToken.role, 'fineGrained');
   assert.deepEqual(fg.auth.accessToken.fineGrained.scoped[0].entity, { type: 'repo', name: 'rp_abc123' });
   await refused(await whoami('alt_revoked12345'), 401, 'auth_required');
+  for (const key of ['alt_negative123','alt_future1234']) assert.equal((await whoami(key)).status,503);
   await refused(await whoami('alt_noscope123'), 403, 'insufficient_scope');
   await refused(await whoami('alt_badsig12345'), 503, 'entitlement_unavailable');
 });
@@ -302,4 +310,29 @@ test('rate limit perk: over api_requests_5m answers 429 rate_limited with Retry-
   const r = await whoami('alt_ratekey123');
   await refused(r, 429, 'rate_limited');
   assert.ok(Number(r.headers.get('retry-after')) > 0);
+});
+
+test('scoped repo listings and owner-only idempotent appeals', async () => {
+  const url = '/api/fw/v1/appeals/rp_abc123';
+  const scoped = bearer('alt_repokey123');
+  const listed = await A('/api/fw/v1/repos', scoped);
+  assert.equal(listed.status, 200);
+  assert.deepEqual((await listed.json()).repos.map(r => r.id), ['rp_abc123']);
+  assert.equal((await A(url, scoped)).status, 403);
+  const file = token => A(url, {method:'POST', ...bearer(token), body:JSON.stringify({body:'Please review.'})});
+  assert.equal((await file(clerkJwt({sub:'user_Bob'}))).status, 404);
+  const first = await file(clerkJwt());
+  assert.equal(first.status, 200);
+  const receipt = await first.json();
+  assert.equal(receipt.status, 'open');
+  assert.equal((await (await file(clerkJwt())).json()).id, receipt.id);
+  assert.deepEqual(await (await A(url,bearer(clerkJwt()))).json(), receipt);
+  assert.ok(!('body' in receipt) && !('resolution' in receipt));
+});
+
+test('curated datasets have a separate search and cannot alias a model', async () => {
+  const search = await A('/api/datasets?search=gsm8k');
+  assert.equal(search.status, 200);
+  assert.ok((await search.json()).some(r => r.id === 'openai/gsm8k'));
+  assert.equal((await A('/api/datasets/' + id)).status, 404);
 });

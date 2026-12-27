@@ -1,0 +1,54 @@
+{
+  "created_at": "2026-12-26T05:22:54Z",
+  "files": [
+    {
+      "lfs": false,
+      "path": ".gitattributes",
+      "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361",
+      "size": 1519
+    },
+    {
+      "lfs": false,
+      "path": "README.md",
+      "sha256": "66d8891cad0e22689b261a2b079427b655a30596b59c3d144462bd14cb285bd0",
+      "size": 5107
+    },
+    {
+      "lfs": false,
+      "path": "config.json",
+      "sha256": "bc4d2776aa7f56c5f2d06dbfdb3132abc8ea2b094aafcc9883b68f4e5c76e26c",
+      "size": 1010
+    },
+    {
+      "lfs": true,
+      "path": "model.safetensors",
+      "sha256": "8672f7e87beebe616227d8b1558e820c16ca1e5781f6c1b616463768aed36725",
+      "size": 9424240
+    }
+  ],
+  "generator": "freeweights-manifest/0.1.0",
+  "id": "timm/tinynext_m.in1k",
+  "license": {
+    "file_path": "README.md",
+    "file_sha256": "66d8891cad0e22689b261a2b079427b655a30596b59c3d144462bd14cb285bd0",
+    "id": "MIT",
+    "name": "MIT License",
+    "redistribution": "yes"
+  },
+  "schema_version": 0,
+  "section": "alt.freeweights.vision",
+  "sources": [
+    {
+      "last_checked": "2026-12-26T05:22:54Z",
+      "priority": 100,
+      "type": "source",
+      "url": "https://huggingface.co/timm/tinynext_m.in1k/resolve/ff82c720b3c61f9c0cd4f51314d51b68fab408c9/"
+    }
+  ],
+  "upstream": {
+    "commit": "ff82c720b3c61f9c0cd4f51314d51b68fab408c9",
+    "host": "huggingface.co",
+    "repo": "timm/tinynext_m.in1k",
+    "url": "https://huggingface.co/timm/tinynext_m.in1k/tree/ff82c720b3c61f9c0cd4f51314d51b68fab408c9"
+  }
+}

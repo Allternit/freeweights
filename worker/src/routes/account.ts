@@ -4,6 +4,7 @@ import { authenticate, withClaim } from '../auth';
 import { deletedHandle, handleProblem } from '../auth/handle';
 import { removeRepoPage } from '../pages/repo';
 import { renderCommunityIndex } from '../pages/community-index';
+import { privateAllowance } from '../storage/private';
 import type { Handler } from '../router';
 
 // /api/fw/v1/account (spec/parts/write-api.yaml: getAccount, createAccount, updateAccount, deleteAccount).
@@ -66,6 +67,13 @@ async function accountBody(env: Env, c: Caller, u: UserRow, origin: string, ctx:
     addon_bytes: claim ? claim.addon_bytes : { public: 0, private: 0 },
     usage: usage ?? { public_bytes: 0, private_bytes: 0, quarantine_bytes: 0, repos: 0 },
     storage_cap_bytes: cap,
+    // Keep signed allocations separate from what this deployment can actually serve.
+    storage_access: {
+      entitlement_verified: claim !== null,
+      private_repos_enabled: privateAllowance(env, claim) > 0,
+      private_cap_bytes: privateAllowance(env, claim),
+      public_remaining_bytes: cap === null ? null : Math.max(0, cap - (usage?.public_bytes ?? 0) - (usage?.private_bytes ?? 0) - (usage?.quarantine_bytes ?? 0)),
+    },
     rules_accepted_at: u.rules_accepted_at,
     staff: u.staff === 1,
     status: u.status === 'suspended' ? 'suspended' : 'active',

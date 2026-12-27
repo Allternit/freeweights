@@ -20,6 +20,7 @@ export function validateReport(b: unknown): { ok: ReportInput } | { problem: str
   if (!t || typeof t !== 'object' || typeof t.type !== 'string' || !(REPORT_TARGETS as readonly string[]).includes(t.type)) return { problem: `target.type must be one of ${REPORT_TARGETS.join(', ')}.` };
   if (typeof t.id !== 'string' || !t.id.trim() || t.id.trim().length > 200) return { problem: 'target.id must be a string of 1 to 200 characters.' };
   if (typeof o.reason_class !== 'string' || !(REPORT_REASONS as readonly string[]).includes(o.reason_class)) return { problem: `reason_class must be one of ${REPORT_REASONS.join(', ')}.` };
+  if (/^appeal:/i.test(t.id.trim())) return { problem: 'Use the dedicated appeal route.' };
   let body: string | null = null;
   if (o.body !== undefined && o.body !== null) {
     if (typeof o.body !== 'string' || o.body.length > 5000) return { problem: 'body must be a string of at most 5000 characters.' };

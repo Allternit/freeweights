@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import blocklist
 import formats
+from promote_publications import reviewed_publications
 
 
 def load(path):
@@ -21,6 +22,7 @@ def fingerprint(hashes):
 
 def policy():
     keys = {"lab:" + lab.lower() for lab in load("catalog/watchlist.json")["labs"]}
+    keys.update("reviewed:" + rid + "@" + sha for rid, sha in reviewed_publications().items())
     keys.update("listed:" + r["id"].lower() for r in load("catalog/catalog.json")["models"])
     ids, hashes = blocklist.index()
     ids.update(r["id"] for r in load("catalog/catalog.json")["models"])
@@ -54,4 +56,6 @@ if __name__ == "__main__":
         print("INSERT INTO publication_policy(key) VALUES " + values + ";")
     print("UPDATE publication_jobs SET due=0 WHERE id IN (SELECT id FROM publication_links);")
     print("DELETE FROM publication_links;")
+    # Reopen matching jobs when a specific pin is approved after an earlier rejection.
+    print("UPDATE publication_jobs SET due=0,reason=NULL WHERE 'reviewed:'||lower(id)||'@'||sha IN (SELECT key FROM publication_policy);")
     print(f"UPDATE publication_state SET ready=1 WHERE (SELECT count(*) FROM publication_policy)={len(rows)};")

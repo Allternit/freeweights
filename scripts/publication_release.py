@@ -40,6 +40,17 @@ def snapshot():
     return dict(snap["entries"])
 
 
+def check_live_baseline(root=ROOT):
+    """Never fork a registry when a deployed release is ahead of the source branch."""
+    head = root / "ledger/registry-head.json"
+    public_key = root / "spec/keys/freeweights-v0.pub"
+    require(verify_ledger.minisign_ok(str(head), str(public_key)) is None,
+            "invalid local registry head signature")
+    for name in ("registry-head.json", "registry-head.json.minisig"):
+        require(verify_ledger.fetch(f"{SITE}/ledger/{name}") == (root / "ledger" / name).read_bytes(),
+                "published registry differs from checkout; use the verified live release baseline")
+
+
 def receipt(rows, links):
     # Ignore moving metrics and audit time. Bind the review to every release decision.
     by_id = {link["id"]: link for link in links}
@@ -66,7 +77,7 @@ def check_manifest(pin, model):
     require(model["section"] == pin["section"] and model["license"]["id"].lower() == pin["license"]
             and model["license"]["redistribution"] == "yes", "manifest policy changed: " + rid)
     files = model["files"]
-    weights = [f for f in files if f["path"].lower().endswith(daily.formats.WEIGHT_EXT + (".pickle",))]
+    weights = [f for f in files if f["path"].lower().endswith(daily.formats.WEIGHT_EXT + daily.formats.PICKLE_EXT)]
     require(weights and all(f["lfs"] and f["path"].lower().endswith(".safetensors") for f in weights),
             "unexpected weight format: " + rid)
     hashes = sorted({f["sha256"] for f in weights})
@@ -105,7 +116,8 @@ def verify(pins, live=False):
         if live:
             query = urlencode({"search": rid, "limit": 100, "sort": "rank"})
             hits = json.loads(verify_ledger.fetch(SITE + "/api/models?" + query))
-            require(any(hit["id"] == rid for hit in hits), "absent from search: " + rid)
+            require(any(hit["id"] == rid and hit.get("sha") == pin["sha"] for hit in hits),
+                    "absent or stale in search: " + rid)
             url = f"{SITE}/manifests/{rid}.json"
             require(verify_ledger.fetch(url) == data and
                     verify_ledger.fetch(url + ".minisig") == Path(str(path) + ".minisig").read_bytes(),
@@ -121,7 +133,37 @@ def check_delta(before, after, pins):
             "release changed an unrelated entry")
 
 
+def missing_policy():
+    missing = []
+    public = Path(daily.blocklist.PATH)
+    private = Path(daily.blocklist.private_path())
+    require(public.resolve() != private.resolve(), "distinct takedown lists required")
+    for label, path in (("public", public), ("private", private)):
+        if not path.is_file():
+            missing.append(label)
+            continue
+        data = daily.read(path)
+        require(isinstance(data.get("entries"), list) and data.get("schema_version") == 0,
+                "invalid " + label + " takedown list")
+    return missing
+
+
+def current_heads(pins, client):
+    """Pinned metadata remains readable after a publisher moves its default branch."""
+    for pin in pins:
+        rid = pin["id"]
+        raw, _ = client.get(f"{daily.FEED}/{rid}?blobs=true")
+        require(raw.get("id") == rid and raw.get("sha") == pin["sha"]
+                and raw.get("private") is False and raw.get("gated") is False and not raw.get("disabled")
+                and raw.get("pipeline_tag") == pin["task"]
+                and (raw.get("cardData") or {}).get("license") == pin["license"]
+                and publisher.matches(raw, pin)
+                and not daily.blocklist.match(rid, daily.discover.weight_hashes(raw)),
+                "publisher head changed or unavailable: " + rid)
+
+
 def fresh(pins, wrangler):
+    publisher.health(wrangler)
     current = {link["id"]: link for link in publisher.active(wrangler)}
     for pin in pins:
         link = current.get(pin["id"])
@@ -135,10 +177,12 @@ def run(*cmd):
 
 def release(args, rows, pins):
     # Never operate on the developer's normal checkout. Require a clean, disposable release tree.
+    require(not missing_policy(), "both takedown lists required for signing")
     require(args.key and args.key.is_file(), "explicit release key required")
     require(not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT), "dirty release tree")
     require(not (ROOT / "work/build-cache").exists() and not (ROOT / ".pending").exists(),
             "use a fresh release checkout without cached or pending outputs")
+    check_live_baseline()
     old = snapshot()
     require(sorted(old.items()) == registry_chain.listing_from_dir(), "unexpected baseline manifests")
     baseline = daily.read(daily.CAT / "catalog.json")["models"]
@@ -164,9 +208,12 @@ def release(args, rows, pins):
     listing = registry_chain.listing_from_dir()
     require(len(dict(listing)) == len(listing), "duplicate manifest ID")
     check_delta(old, dict(listing), pins)
+    current_heads(pins, daily.discover.Client())
+    fresh(pins, args.cloud_journal)
+    check_live_baseline()
+    require(not missing_policy(), "takedown list disappeared before signing")
     for pin in pins:
         check_manifest(pin, daily.read(path_for(pin["id"])))
-    fresh(pins, args.cloud_journal)
     for pin in pins:
         path = str(path_for(pin["id"]))
         manifest.sign(path, pin["id"], pin["sha"], str(args.key))
@@ -205,7 +252,14 @@ def main():
             return
         require(pins, "approved selection no longer available")
         print(json.dumps(pins, indent=2))
-        print("Review digest:", approval(pins), file=sys.stderr)
+        missing = missing_policy()
+        if missing:
+            print("Provisional preview only. Missing takedown policy:", *missing, file=sys.stderr)
+        else:
+            check_live_baseline()
+            current_heads(pins, daily.discover.Client())
+            fresh(pins, args.cloud_journal)
+            print("Review digest:", approval(pins), file=sys.stderr)
         if args.approve:
             require(args.approve == approval(pins), "reviewed selection has changed")
             release(args, rows, pins)
