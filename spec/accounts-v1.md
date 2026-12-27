@@ -500,3 +500,7 @@ Accounts migration 0004 records new owner and account deletions in the same tran
 The user and organization overview, follower, member, following, likes and likers routes in the write API accept anonymous reads. Responses omit identity-provider IDs and organization roles. Repository counts exclude private, gated and unpublished repositories. Lists have a page size of 100 and a Link header with the next offset when more rows are available. Continue through empty pages if a takedown hides the remaining items on a page.
 
 Follow a user or organization with POST to `/api/fw/v1/follows` and a JSON body such as `{"target":{"type":"org","name":"example"}}`. DELETE uses the same body. GET returns the caller's combined list unless a user is specified. Use POST or DELETE on a model or dataset's `/like` route to change a public like. These account actions require an active profile and account-wide write access. A repository key cannot act for a person. Deleting a profile removes its likes and both directions of follows.
+
+### Guarding a repository change
+
+Owner clients check `supports_expected_repo_id` on GET `/api/fw/v1/repos` before submitting `expectedRepoId` to move or delete. The Worker rejects a different ID at lookup and guards the original name and identity again in the mutation batch. Old clients may omit the field. A successful deletion returns `deletedRepoId`. Verify the receipt before refreshing the owner list, which is limited to 200 entries. A missing list entry alone cannot confirm deletion.

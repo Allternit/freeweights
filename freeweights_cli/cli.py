@@ -514,14 +514,21 @@ SKIP_NAMES = {".git", ".DS_Store", ".cache"}
 def read_token():
     t = os.environ.get("FW_TOKEN", "").strip()
     if t: return t
-    try: return open(TOKEN_PATH).read().strip()
+    try:
+        with open(TOKEN_PATH) as token_file:
+            return token_file.read().strip()
     except OSError: return ""
 
 def write_token(tok):
-    os.makedirs(os.path.dirname(TOKEN_PATH), mode=0o700, exist_ok=True)
-    fd = os.open(TOKEN_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f: f.write(tok + "\n")
-    os.chmod(TOKEN_PATH, 0o600)
+    os.makedirs(os.path.dirname(TOKEN_PATH) or ".", mode=0o700, exist_ok=True)
+    fd, path = tempfile.mkstemp(dir=os.path.dirname(TOKEN_PATH) or ".", prefix=".token-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(tok + "\n")
+        os.replace(path, TOKEN_PATH)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
 
 class ApiError(Exception):
     def __init__(self, status, body, retry_after=None):
@@ -578,6 +585,9 @@ def cmd_login(a):
     try: who = call_json("GET", "/api/whoami-v2", key)
     except ApiError as e:
         print(f"fw login: the key was not accepted. {e}", file=sys.stderr); return 1
+    if getattr(a, "require_write", False) and "freeweights.write" not in (who.get("allternit") or {}).get("scopes", []):
+        print("This account key lacks freeweights.write. Nothing saved.", file=sys.stderr)
+        return 1
     write_token(key)
     print(f"logged in as {who.get('name')}. Key saved to {TOKEN_PATH} (mode 600).")
     return 0
@@ -826,14 +836,96 @@ def cmd_upload(a):
     print(f"check progress: fw repo status {a.repo}")
     return 0
 
+def cmd_repo_check(a):
+    """Read-only upload preflight. Never display account identifiers or server error bodies."""
+    problems = []
+    try:
+        limits = call_json("GET", "/api/fw/v1/limits")
+        health = call_json("GET", "/api/fw/v1/scan/health")
+        if limits.get("open") is not True:
+            problems.append("Uploads are paused.")
+        if limits["site"]["full"] is not False:
+            problems.append("Site storage is full or unavailable.")
+        if health.get("ok") is not True or limits.get("scanning_delayed") is not False:
+            problems.append("The scanner is delayed or unavailable.")
+        token = read_token()
+        if not token:
+            problems.append("Run fw login with a freeweights.write key.")
+        else:
+            who = call_json("GET", "/api/whoami-v2", token)
+            if "freeweights.write" not in (who.get("allternit") or {}).get("scopes", []):
+                problems.append("The key needs account-wide freeweights.write access.")
+            account = call_json("GET", "/api/fw/v1/account", token)
+            if account.get("status") != "active":
+                problems.append("An active Freeweights profile is required.")
+            if not account.get("rules_accepted_at"):
+                problems.append("Review the upload rules on the Freeweights account page.")
+            used = account["usage"]
+            if used["repos"] >= limits["limits"]["repos_per_user"]:
+                problems.append("The repository limit has been reached.")
+            if sum(used[k] for k in ("public_bytes", "private_bytes", "quarantine_bytes")) >= limits["limits"]["user_cap_bytes"]:
+                problems.append("Account storage is full.")
+            listing = call_json("GET", "/api/fw/v1/repos", token)
+            if listing.get("supports_expected_repo_id") is not True:
+                problems.append("This server lacks guarded rename and deletion support.")
+    except ApiError as exc:
+        problems.append({401: "Run fw login again.", 403: "Check the key's Freeweights scopes and account permissions.",
+                         404: "Check the Freeweights profile and server version."}.get(exc.status, f"Readiness check returned HTTP {exc.status}."))
+    except (KeyError, TypeError, AttributeError, ValueError, OSError, HTTPException):
+        problems.append("The server did not return complete readiness information.")
+    print(json.dumps({"checks_passed": not problems, "problems": problems}))
+    return int(bool(problems))
+
+
+def cmd_repo_mutate(a):
+    ns, name = split_repo(a.repo)
+    if not re.fullmatch(r"rp_[A-Za-z0-9]+", a.id):
+        print("Use the stable ID from fw repo status.", file=sys.stderr)
+        return 2
+    token = need_token()
+    submitted = False
+    try:
+        listing = call_json("GET", "/api/fw/v1/repos", token)
+        if listing.get("supports_expected_repo_id") is not True:
+            print("This server cannot guard against a reused repository name.", file=sys.stderr)
+            return 1
+        matches = [r for r in listing["repos"] if r["id"] == a.id and r["name"] == a.repo and r["status"] != "removed"]
+        if len(matches) != 1:
+            print("Repository identity changed. Refresh fw repo status.", file=sys.stderr)
+            return 1
+        payload = {"expectedRepoId": a.id, "type": matches[0]["type"]}
+        if a.repo_cmd == "rename":
+            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,95}", a.new_name) or a.new_name == name:
+                print("Choose a different repository name without a namespace.", file=sys.stderr)
+                return 2
+            payload.update(fromRepo=a.repo, toRepo=ns + "/" + a.new_name)
+            method, path = "POST", "/api/repos/move"
+        else:
+            payload.update(name=name, organization=ns)
+            method, path = "DELETE", "/api/repos/delete"
+        submitted = True
+        receipt = call_json(method, path, token, payload)
+        if method == "DELETE" and receipt.get("deletedRepoId") != a.id:
+            raise ValueError("missing deletion receipt")
+        after = call_json("GET", "/api/fw/v1/repos", token)["repos"]
+        current = [r["name"] for r in after if r["id"] == a.id]
+        if current != ([payload["toRepo"]] if method == "POST" else []):
+            raise ValueError("unexpected state")
+        print("Rename verified." if method == "POST" else "Removal verified. Storage cleanup is asynchronous.")
+        return 0
+    except (ApiError, OSError, HTTPException, AttributeError, KeyError, ValueError, TypeError):
+        print("Change unconfirmed. Check fw repo status before retrying." if submitted else
+              "Cannot verify repository identity. No change requested.", file=sys.stderr)
+        return 1
+
+
 def cmd_repo_status(a):
     try: repos = call_json("GET", "/api/fw/v1/repos", need_token())["repos"]
     except ApiError as e: print(f"fw repo status: {e}", file=sys.stderr); return 1
     if a.repo: repos = [r for r in repos if r["name"] == a.repo]
     if not repos: print("no repos" + (f" named {a.repo}" if a.repo else "") + " yet."); return 1 if a.repo else 0
     for r in repos:
-        if r.get("private"):
-            print(f"private  {r['id']}")
+        print(("private" if r.get("private") else "public") + "  " + r["id"])
         s = r["scans"]
         print(f"{r['name']}  {r['type']}  {r['status']}  {human(r['bytes'])}")
         print(f"  scans: {s['clean']} clean, {s['scanning'] + s['queued']} waiting, {s['held']} held, {s['error']} error" + (f" ({', '.join(s['held_codes'])})" if s.get("held_codes") else ""))
@@ -912,6 +1004,7 @@ def main(argv=None):
         p.add_argument("--origin", help="catalog and manifest server (default: $FREEWEIGHTS_URL or https://freeweights.allternit.com)")
     g.add_argument("--mirror", action="append", default=[], help="a Hugging Face-compatible hub to try first for file bytes (repeatable; also $FREEWEIGHTS_MIRROR, comma-separated). Files must still match the signed manifest.")
     lg = sub.add_parser("login", help="save an alt_ key with the freeweights.write scope"); lg.add_argument("--token", help="the key (otherwise prompted, or read from $FW_TOKEN)")
+    lg.add_argument("--require-write", action="store_true", help="verify account-wide Freeweights write access before saving")
     wh = sub.add_parser("whoami", help="show the account the saved key belongs to")
     rp = sub.add_parser("repo", help="create a repo or read its scan status"); rps = rp.add_subparsers(dest="repo_cmd", required=True)
     rc = rps.add_parser("create", help="create a repo under your handle (public by default)"); rc.add_argument("repo", help="<handle>/<name>"); rc.add_argument("--type", choices=["model", "dataset"], default="model")
@@ -920,11 +1013,18 @@ def main(argv=None):
     pf.add_argument("repo_id")
     pf.add_argument("--path")
     pf.add_argument("--output")
+    check = rps.add_parser("check", help="read-only account, scanner and lifecycle readiness")
+    rename = rps.add_parser("rename", help="rename a repository using its stable ID")
+    delete = rps.add_parser("delete", help="delete a repository and its stored files using its stable ID")
+    for command in (rename, delete):
+        command.add_argument("repo", help="handle/name")
+        command.add_argument("--id", required=True, help="exact rp_ ID from fw repo status")
+    rename.add_argument("new_name", help="new name under the same handle")
     rs = rps.add_parser("status", help="state of your repos and their scans"); rs.add_argument("repo", nargs="?", help="<handle>/<name> (default: all)")
     up = sub.add_parser("upload", help="upload a folder to a repo you own"); up.add_argument("dir"); up.add_argument("repo", help="<handle>/<name>")
     up.add_argument("--private-repo", help="require this private repository ID at every upload step")
     up.add_argument("--type", choices=["model", "dataset"], default="model"); up.add_argument("--message", default="Upload with fw")
-    for p in (lg, wh, rc, rs, pf, up): p.add_argument("--origin", help="server (default: $FREEWEIGHTS_URL or https://freeweights.allternit.com)")
+    for p in (lg, wh, rc, rs, pf, up, check, rename, delete): p.add_argument("--origin", help="server (default: $FREEWEIGHTS_URL or https://freeweights.allternit.com)")
     a = ap.parse_args(argv)
     if getattr(a, "origin", None): ORIGIN = a.origin.rstrip("/")
     MIRRORS.extend(u.rstrip("/") for u in getattr(a, "mirror", []) if u)
@@ -964,7 +1064,8 @@ def main(argv=None):
         except (ApiError, OSError, ValueError, KeyError) as e:
             print(f"fw appeal: {e}", file=sys.stderr)
             return 1
-    if a.cmd == "repo": return {"create": cmd_repo_create, "status": cmd_repo_status, "files": cmd_private_files}[a.repo_cmd](a)
+    if a.cmd == "repo": return {"create": cmd_repo_create, "status": cmd_repo_status, "files": cmd_private_files,
+                                "check": cmd_repo_check, "rename": cmd_repo_mutate, "delete": cmd_repo_mutate}[a.repo_cmd](a)
     return {"login": cmd_login, "whoami": cmd_whoami, "upload": cmd_upload, "get": cmd_get, "verify": cmd_verify, "info": cmd_info, "search": cmd_search, "run": cmd_run}[a.cmd](a)
 
 if __name__ == "__main__": sys.exit(main())
