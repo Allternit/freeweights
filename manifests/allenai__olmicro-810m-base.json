@@ -1,0 +1,90 @@
+{
+  "created_at": "2026-12-26T05:21:40Z",
+  "files": [
+    {
+      "lfs": false,
+      "path": ".gitattributes",
+      "sha256": "1f5caa9645b7b719fea3aeb309be9dba0c085c839ec2a8d456bbb3dc0b23f814",
+      "size": 1574
+    },
+    {
+      "lfs": false,
+      "path": "README.md",
+      "sha256": "876942048d0cfbf5850f5a1af28918ec7cc35c88e3fe0ae56c975dbf46a42593",
+      "size": 7463
+    },
+    {
+      "lfs": false,
+      "path": "SHA256SUMS",
+      "sha256": "cbcc45e5c4b4f2cabe3349c2c84466781076c54fe797b09c80416e97c21078ba",
+      "size": 508
+    },
+    {
+      "lfs": false,
+      "path": "config.json",
+      "sha256": "588ab87f890ba6fbea75be49734bf65943ae2b32d2dae0a8d4ba038135ff4c68",
+      "size": 1657
+    },
+    {
+      "lfs": false,
+      "path": "configuration_olmicro.py",
+      "sha256": "c02d1b5b3c9981464e3e35fe146f297cbf43be3c5406fa7858d645e648bac966",
+      "size": 8604
+    },
+    {
+      "lfs": true,
+      "path": "model.safetensors",
+      "sha256": "1db8f46856b6d6caaea68e2b4b278c8118100cc98977ad6f70a0471a1ecd3b83",
+      "size": 1620742432
+    },
+    {
+      "lfs": false,
+      "path": "modeling_olmicro.py",
+      "sha256": "52ca5783cbb2e2d0889dc0b09ab3629d83df81fb70b0f0da3d207f28112a06b1",
+      "size": 48232
+    },
+    {
+      "lfs": true,
+      "path": "olmicro-banner.png",
+      "sha256": "0ee9b485b7d7634cdefda39839ae9000d28d36c95397890c164b42a942335778",
+      "size": 108012
+    },
+    {
+      "lfs": false,
+      "path": "tokenizer.json",
+      "sha256": "18e309ad7f9c60037eaf26aca401a96128187cad2bdfa01a508dca7526bf6300",
+      "size": 7137558
+    },
+    {
+      "lfs": false,
+      "path": "tokenizer_config.json",
+      "sha256": "2317ca4e61ec1f0d8b0f578cbf621ed6aa42e3299f538a58a67e1a89dd32ab04",
+      "size": 331
+    }
+  ],
+  "generator": "freeweights-manifest/0.1.0",
+  "id": "allenai/olmicro-810m-base",
+  "license": {
+    "file_path": "README.md",
+    "file_sha256": "876942048d0cfbf5850f5a1af28918ec7cc35c88e3fe0ae56c975dbf46a42593",
+    "id": "Apache-2.0",
+    "name": "Apache License 2.0",
+    "redistribution": "yes"
+  },
+  "schema_version": 0,
+  "section": "alt.freeweights.olmo",
+  "sources": [
+    {
+      "last_checked": "2026-12-26T05:21:40Z",
+      "priority": 100,
+      "type": "source",
+      "url": "https://huggingface.co/allenai/olmicro-810m-base/resolve/20b0f7e2f60945e1c301a59587f093e934395854/"
+    }
+  ],
+  "upstream": {
+    "commit": "20b0f7e2f60945e1c301a59587f093e934395854",
+    "host": "huggingface.co",
+    "repo": "allenai/olmicro-810m-base",
+    "url": "https://huggingface.co/allenai/olmicro-810m-base/tree/20b0f7e2f60945e1c301a59587f093e934395854"
+  }
+}

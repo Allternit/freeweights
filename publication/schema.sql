@@ -17,3 +17,9 @@ CREATE TABLE IF NOT EXISTS publication_links (
 );
 CREATE INDEX IF NOT EXISTS publication_new ON publication_links(modified DESC,id);
 CREATE TABLE IF NOT EXISTS publication_holds (key TEXT PRIMARY KEY) WITHOUT ROWID;
+
+-- Latest upstream observation only. Never used to resolve public downloads.
+CREATE TABLE IF NOT EXISTS publication_revisions (
+ id TEXT PRIMARY KEY COLLATE NOCASE, sha TEXT NOT NULL, modified INTEGER NOT NULL,
+ seq INTEGER NOT NULL
+) WITHOUT ROWID;

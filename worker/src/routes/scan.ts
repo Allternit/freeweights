@@ -10,7 +10,8 @@ import { d1 } from '../pause';
 import type { Handler } from '../router';
 import { requireSigned } from '../auth/hmac';
 import { r2Creds, r2Presign } from '../storage/presign';
-import { blobKey, promoteBlob, settleRepo } from '../storage/promote';
+import { blobKey, promoteBlob, promotionTarget, settleRepo } from '../storage/promote';
+import { retryPurge } from '../storage/purge';
 import { runSweep } from '../storage/sweep';
 import { CLAIM_MS, JOB_URL_S, checkClaim, decideResult, iso, parseResultBody, scannerOk } from '../storage/scan-state';
 
@@ -27,7 +28,7 @@ const parseJson = (t: string): unknown => { try { return JSON.parse(t); } catch 
 
 // ---- claim ---------------------------------------------------------------------------------------------
 
-async function claim(env: Env, body: string): Promise<Response> {
+async function claim(env: Env, body: string, ctx: ExecutionContext): Promise<Response> {
   const b = parseJson(body) as { scanner_version?: unknown; max?: unknown } | undefined;
   if (!b || typeof b !== 'object' || typeof b.scanner_version !== 'string' || !b.scanner_version || b.scanner_version.length > 100) {
     return authErr(400, 'bad_request', 'Send {"scanner_version": "<1-100 characters>", "max": 1-10}.');
@@ -40,6 +41,7 @@ async function claim(env: Env, body: string): Promise<Response> {
 
   await db.prepare(`UPDATE scanner_state SET last_poll_at = ?, scanner_version = ?, updated_at = ? WHERE id = 1`).bind(now, b.scanner_version, now).run();
   const sweep = await runSweep(env, nowMs);
+  ctx.waitUntil(retryPurge(env, nowMs).catch(() => console.warn('Repository purge deferred')));
   await db.prepare(`UPDATE scanner_state SET last_sweep_at = ?, last_sweep = ?, updated_at = ? WHERE id = 1`).bind(now, JSON.stringify(sweep), now).run();
 
   // One statement, so two pollers can never claim the same scan.
@@ -57,7 +59,8 @@ async function claim(env: Env, body: string): Promise<Response> {
     const key = blobKey(r.repo_id, r.sha256);
     const head = await env.QUARANTINE!.head(key);
     if (!head) { // nothing to scan: the same bytes were promoted already, or the object is gone
-      await finishWithoutScan(env, r.id, r.attempts, r.repo_id, !!(await env.FW.head(key)));
+      const target = await promotionTarget(env, r.repo_id);
+      if (target) await finishWithoutScan(env, r.id, r.attempts, r.repo_id, !!(await target.bucket.head(key)));
       continue;
     }
     jobs.push({
@@ -70,7 +73,7 @@ async function claim(env: Env, body: string): Promise<Response> {
 }
 
 /**
- * A claimed scan whose quarantine object is missing. Present in FW: the same bytes in this repo were already
+ * A claimed scan whose quarantine object is missing. Present in its repository bucket: the same bytes in this repo were already
  * scanned clean and promoted (two paths, one blob), so this scan is clean too. Missing everywhere: error,
  * held for an admin (retrying cannot bring the object back).
  */
@@ -133,10 +136,10 @@ async function health(env: Env): Promise<Response> {
 
 // ---- handlers ------------------------------------------------------------------------------------------
 
-export const scanClaimRoute: Handler = async ({ req, env }) => {
+export const scanClaimRoute: Handler = async ({ req, env, ctx }) => {
   const body = await signed(req, env);
   if (body instanceof Response) return body;
-  return d1(() => claim(env, body));
+  return d1(() => claim(env, body, ctx));
 };
 export const scanResultRoute: Handler = async ({ req, env }, m) => {
   const body = await signed(req, env);

@@ -244,6 +244,167 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
         '451': {$ref: '#/components/responses/TakenDown'}
         '503': {$ref: '#/components/responses/PausedDailyCap'}
+  /api/datasets:
+    get:
+      tags: [hub]
+      operationId: searchDatasets
+      summary: Search and filter curated datasets
+      description: Same response shape as the Hugging Face `GET /api/datasets`. Order is by `sort`, never paid.
+      parameters:
+        - {name: search, in: query, schema: {type: string}, description: Text match on id and display name.}
+        - {name: section, in: query, schema: {type: string, pattern: '^alt\.freeweights\.[a-z0-9-]+$'}}
+        - {name: author, in: query, schema: {type: string}, description: Organization part of the id.}
+        - {name: pipeline_tag, in: query, schema: {type: string}, description: Task tag.}
+        - {name: license, in: query, schema: {type: string}, description: "License id, SPDX case in the catalog (Apache-2.0); matched without case."}
+        - {name: library, in: query, schema: {type: string}, description: "Format or library, case-insensitive, comma-separated for any of: safetensors, gguf, mlx, onnx, transformers, diffusers, sentence-transformers, peft, and so on."}
+        - {name: language, in: query, schema: {type: string}, description: "ISO 639-1 code (en, zh) or multilingual, comma-separated; a model must list every one."}
+        - {name: apps, in: query, schema: {type: string}, description: "Local app that can run the weights (llama.cpp, LM Studio, Ollama, Jan, MLX LM, vLLM, SGLang, whisper.cpp, Draw Things, DiffusionBee), comma-separated; a model must support every one. Derived from the formats and tasks, not tested per model."}
+        - {name: params_min, in: query, schema: {type: integer, minimum: 0}, description: "Parameters, lower bound inclusive. A model with no parameter count never matches a bound."}
+        - {name: params_max, in: query, schema: {type: integer, minimum: 0}, description: "Parameters, upper bound exclusive."}
+        - {name: cloud, in: query, schema: {type: boolean}, description: "true or 1: only models Allternit Cloud serves (those with an allternit field)."}
+        - {name: source, in: query, schema: {type: string, enum: [hosted, seeded, source]}, description: Badge filter.}
+        - {name: max_size, in: query, schema: {type: integer, minimum: 0}, description: Total size limit in bytes.}
+        - {name: sort, in: query, schema: {type: string, enum: [added, downloads, size, name, rank], default: added}, description: "rank is the site's Best first order: official lab repos and base models first, then fine-tunes, then quantizations and adapters, then 30-day downloads at the source. With a search term and no sort, rank is the default; with neither, added."}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 50}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: A page of curated datasets.
+          headers:
+            Link: {schema: {type: string}, description: 'rel="next" when more results exist.'}
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ModelSummary'}}
+        '401': {$ref: '#/components/responses/HfTokenRejected'}
+        '503': {$ref: '#/components/responses/PausedDailyCap'}
+  /api/datasets/{org}/{repo}:
+    get:
+      tags: [hub]
+      operationId: getDataset
+      summary: Dataset detail
+      description: |
+        A community repo (spec/accounts-v1.md 11.6) answers the Hugging Face model-info shape plus
+        `"source": "community"`, `"section": "alt.freeweights.community"` and `"status"`
+        (draft | scanning | live | held). `sha` and `siblings` are the served commit (the last clean head),
+        null and empty until one is served; `status` describes what still waits after it.
+      parameters:
+        - {$ref: '#/components/parameters/org'}
+        - {$ref: '#/components/parameters/repo'}
+      responses:
+        '200':
+          description: Dataset detail with source states.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModelDetail'}
+        '401': {$ref: '#/components/responses/HfTokenRejected'}
+        '404': {$ref: '#/components/responses/Error'}
+        '451': {$ref: '#/components/responses/TakenDown'}
+        '503': {$ref: '#/components/responses/PausedDailyCap'}
+  /api/datasets/{org}/{repo}/tree/{rev}:
+    get:
+      tags: [hub]
+      operationId: getDatasetTree
+      summary: File list at a revision
+      description: Hugging Face compatible tree. `rev` must be the pinned commit or `main` (which maps to the pinned commit).
+      parameters:
+        - {$ref: '#/components/parameters/org'}
+        - {$ref: '#/components/parameters/repo'}
+        - {$ref: '#/components/parameters/rev'}
+      responses:
+        '200':
+          description: Files in the manifest.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/TreeEntry'}}
+        '401': {$ref: '#/components/responses/HfTokenRejected'}
+        '404': {$ref: '#/components/responses/Error'}
+        '451': {$ref: '#/components/responses/TakenDown'}
+  /api/datasets/{org}/{repo}/commits/{rev}:
+    get:
+      tags: [hub]
+      operationId: listDatasetCommits
+      summary: Pinned commit history
+      description: Hugging Face compatible commit list (`list_repo_commits`), newest first. Each entry is an upstream commit this catalog has pinned for the model, so most models return one. `rev` is `main` (the whole list) or one of the listed commit ids (that commit and older).
+      parameters:
+        - {$ref: '#/components/parameters/org'}
+        - {$ref: '#/components/parameters/repo'}
+        - {$ref: '#/components/parameters/rev'}
+      responses:
+        '200':
+          description: Commits, newest first. The `X-Repo-Commit` header carries the first id.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/CommitEntry'}}
+        '401': {$ref: '#/components/responses/HfTokenRejected'}
+        '404': {$ref: '#/components/responses/Error'}
+        '451': {$ref: '#/components/responses/TakenDown'}
+  /datasets/{org}/{repo}/resolve/{rev}/{path}:
+    parameters:
+      - {$ref: '#/components/parameters/org'}
+      - {$ref: '#/components/parameters/repo'}
+      - {$ref: '#/components/parameters/rev'}
+      - name: path
+        in: path
+        required: true
+        description: File path inside the repo. May contain slashes, sent unencoded (OpenAPI path parameters cannot say allowReserved; the Worker matches the rest of the path).
+        schema: {type: string}
+    get:
+      tags: [hub]
+      operationId: resolveDatasetFile
+      summary: Redirect to the best live source
+      description: |
+        Runs the check-on-read rule and replies 302 to the first live source. Counts one download start when
+        the file is the entry's counted file (see Counts).
+        The redirect may point at a Freeweights origin, a registered mirror, a web seed or the upstream publisher.
+        A `Range` request is passed through to that source by the client after the redirect.
+
+        **Community repos** (uploaded by Allternit account holders, spec/accounts-v1.md 11.6; datasets at
+        `/datasets/{namespace}/{repo}/resolve/{rev}/{path}`). Only the head commit and the commits before it are
+        served; the head moves only when every file of a commit passed the upload scan. `rev` is `main` or a
+        served commit oid.
+        - 302 to a presigned URL on the Freeweights bucket, valid 5 minutes, with `Cache-Control: private,
+          no-store` and `X-Freeweights-Source: community`. A takedown therefore takes effect within 5 minutes.
+        - 404 `file_not_ready` while the repo has no clean commit yet, or while the file belongs to a commit
+          that is still being scanned or was held by the scan.
+        - 404 `repo_not_found` for a repo removed by its owner or by account deletion; 404 `file_not_found`
+          and `revision_not_found` as for catalog entries.
+        - 451 `removed_after_takedown` for a repo removed after a takedown (not cached).
+        - 503 `accounts_not_configured` on a deployment without the R2 signing secrets.
+      responses:
+        '302': {$ref: '#/components/responses/Redirect'}
+        '401': {$ref: '#/components/responses/HfTokenRejected'}
+        '404':
+          description: 'Not found: model_not_found, model_wanted, revision_not_found, file_not_found; for community repos also repo_not_found and file_not_ready (not scanned clean yet).'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '451': {$ref: '#/components/responses/TakenDown'}
+        '503':
+          description: No live source within the time limit (`no_live_source_in_time`), or the API is paused at the daily cap (`api_paused_daily_cap`, see PausedDailyCap).
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    head:
+      tags: [hub]
+      operationId: resolveDatasetFileHead
+      summary: File metadata without a redirect body
+      description: Hugging Face clients call HEAD first. The reply has the metadata headers and Content-Length from the manifest; no source is contacted unless the cached state is stale.
+      responses:
+        '200':
+          description: Metadata.
+          headers:
+            X-Repo-Commit: {$ref: '#/components/headers/XRepoCommit'}
+            ETag: {$ref: '#/components/headers/ETag'}
+            X-Linked-Size: {$ref: '#/components/headers/XLinkedSize'}
+            X-Linked-Etag: {$ref: '#/components/headers/XLinkedEtag'}
+            Content-Length: {$ref: '#/components/headers/ContentLength'}
+        '302': {$ref: '#/components/responses/Redirect'}
+        '401': {$ref: '#/components/responses/HfTokenRejected'}
+        '404': {$ref: '#/components/responses/Error'}
+        '451': {$ref: '#/components/responses/TakenDown'}
+        '503': {$ref: '#/components/responses/PausedDailyCap'}
   /api/catalog:
     get:
       tags: [catalog]

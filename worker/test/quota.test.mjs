@@ -164,3 +164,20 @@ test('pure helpers: limitsState, refusal order, refuseSet', () => {
   assert.deepEqual(refuseSet([5, 6], v, 10, 0), { tooLarge: [], total: 'storage_full' });
   assert.deepEqual(refuseSet([5, 6], v, 0, 20), { tooLarge: [], total: 'site_full' });
 });
+
+test('private reservations check the signed cap across repos and keep the site limit', async () => {
+  setLimits(ALL);
+  sql.exec("UPDATE repos SET private=1 WHERE id='rp_alice'");
+  sql.exec("INSERT INTO repos (id,kind,namespace,name,owner_user_id,private) VALUES ('rp_second','dataset','alice','d','alice',1)");
+  const [denied] = await reserve(db, [res('alice', 1)]);
+  assert.equal(denied.ok, false);
+  const [first, over] = await reserve(db, [
+    res('alice', 8, { privateCap: 10 }),
+    res('alice', 3, { privateCap: 10, repoId: 'rp_second' }),
+  ]);
+  assert.equal(first.ok, true);
+  assert.equal(over.reason, 'storage_full');
+  assert.equal((await usage('alice')).userBytes, 8);
+  setLimits({site_cap_bytes: 8});
+  assert.equal((await reserve(db, [res('alice', 1, { privateCap: 20 })]))[0].reason, 'site_full');
+});

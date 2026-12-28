@@ -133,3 +133,39 @@ test('a rechecked publisher revision replaces all old evidence together',async()
   db.sql.exec("INSERT INTO publication_holds VALUES('hash:"+'d'.repeat(64)+"')");
   assert.deepEqual(await listings(db,now+2),[]);
 });
+
+test('one reviewed revision grants no publisher-wide access and releases stale fingerprints', async () => {
+  const db=setup();
+  const outside='Other/Model';
+  db.sql.prepare('INSERT INTO publication_policy VALUES(?)').run('reviewed:other/model@'+sha);
+  db.add(2,outside);
+  db.add(3,'Other/Unapproved');
+  const get=async url=>url.endsWith('README.md')?reply(url):Response.json({...model,id:outside,downloads:1000});
+  await publish(db,now,get);
+  assert.deepEqual((await listings(db,now)).map(r=>r.id),[outside]);
+  assert.equal(db.sql.prepare("SELECT COUNT(*) n FROM publication_jobs WHERE id='Other/Unapproved'").get().n,0);
+  db.add(4,outside,'c'.repeat(40));
+  await publish(db,now+1,async()=>{throw new Error('unreviewed revision fetched');});
+  assert.equal(db.sql.prepare('SELECT COUNT(*) n FROM publication_links').get().n,0);
+});
+
+test('listed revisions stay private, ignore old history and roll back with the cursor',async()=>{
+  const db=setup();
+  db.sql.exec("INSERT INTO publication_policy VALUES('listed:lab/example')");
+  const next='c'.repeat(40);
+  db.add(2,id,next);
+  db.add(3);
+  db.sql.prepare("UPDATE discovery_pages SET payload=? WHERE seq=3")
+    .run(JSON.stringify([[id,sha,now,0,0,1,0]]));
+  await publish(db,now,()=>assert.fail('listed model entered addition review'));
+  const current=()=>db.sql.prepare('SELECT sha FROM publication_revisions WHERE id=?').get(id).sha;
+  assert.equal(current(),next);
+  assert.deepEqual(await listings(db,now),[]);
+  db.add(4,id,sha);
+  db.sql.exec("CREATE TRIGGER fail_cursor BEFORE UPDATE OF seq ON publication_state BEGIN SELECT RAISE(ABORT,'cursor'); END");
+  await assert.rejects(enqueue(db,3),/cursor/);
+  assert.equal(current(),next);
+  db.sql.exec('DROP TRIGGER fail_cursor');
+  await enqueue(db,3);
+  assert.equal(current(),sha);
+});

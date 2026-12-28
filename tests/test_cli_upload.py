@@ -1,5 +1,7 @@
 """fw login / whoami / repo create / upload / repo status against a local fake hub (no network)."""
 import hashlib, io, json, os, stat, sys, tempfile, threading, unittest
+from pathlib import Path
+from unittest.mock import patch
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -81,7 +83,9 @@ class UploadCli(unittest.TestCase):
         cls.origin = "http://127.0.0.1:%d" % cls.srv.server_port
 
     @classmethod
-    def tearDownClass(cls): cls.srv.shutdown()
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
 
     def setUp(self):
         Hub.log, Hub.puts, Hub.commits, Hub.batch_error = [], {}, [], None
@@ -99,7 +103,7 @@ class UploadCli(unittest.TestCase):
         code, out, _ = self.run_cli("login", "--token", KEY)
         self.assertEqual(code, 0); self.assertIn("ada", out)
         self.assertEqual(stat.S_IMODE(os.stat(cli.TOKEN_PATH).st_mode), 0o600)
-        self.assertEqual(open(cli.TOKEN_PATH).read().strip(), KEY)
+        self.assertEqual(Path(cli.TOKEN_PATH).read_text().strip(), KEY)
         os.remove(cli.TOKEN_PATH)
         code, _, err = self.run_cli("login", "--token", "alt_wrong")
         self.assertEqual(code, 1); self.assertFalse(os.path.exists(cli.TOKEN_PATH)); self.assertIn("401", err)
@@ -119,10 +123,10 @@ class UploadCli(unittest.TestCase):
     def test_upload_small_basic_and_multipart(self):
         cli.write_token(KEY)
         d = os.path.join(self.tmp, "m"); os.makedirs(d)
-        open(os.path.join(d, "README.md"), "w").write("hi")          # regular
+        Path(d, "README.md").write_text("hi")          # regular
         mid = b"m" * 15                                              # lfs, basic
         big = bytes(range(30))                                       # lfs, multipart in 4-byte parts
-        open(os.path.join(d, "mid.bin"), "wb").write(mid); open(os.path.join(d, "big.bin"), "wb").write(big)
+        Path(d, "mid.bin").write_bytes(mid); Path(d, "big.bin").write_bytes(big)
         code, out, err = self.run_cli("upload", d, "ada/tiny")
         self.assertEqual(code, 0, err)
         puts = Hub.puts
@@ -141,14 +145,45 @@ class UploadCli(unittest.TestCase):
 
     def test_upload_refusals_are_plain(self):
         cli.write_token(KEY)
-        d = os.path.join(self.tmp, "e"); os.makedirs(d); open(os.path.join(d, "run.exe"), "wb").write(b"MZ")
+        d = os.path.join(self.tmp, "e"); os.makedirs(d); Path(d, "run.exe").write_bytes(b"MZ")
         code, _, err = self.run_cli("upload", d, "ada/tiny")
         self.assertEqual(code, 1); self.assertIn("Executables are not allowed", err); self.assertIn("run.exe", err)
         self.assertNotIn("/commit/main", " ".join(p for _, p in Hub.log))
-        d2 = os.path.join(self.tmp, "f"); os.makedirs(d2); open(os.path.join(d2, "w.bin"), "wb").write(b"x" * 15)
+        d2 = os.path.join(self.tmp, "f"); os.makedirs(d2); Path(d2, "w.bin").write_bytes(b"x" * 15)
         Hub.batch_error = "over your storage cap (storage_full)"
         code, _, err = self.run_cli("upload", d2, "ada/tiny")
         self.assertEqual(code, 1); self.assertIn("storage_full", err); self.assertEqual(Hub.puts, {})
+
+    def test_interruption_resumes_only_missing_parts(self):
+        cli.write_token(KEY)
+        folder = os.path.join(self.tmp, "upload")
+        os.mkdir(folder)
+        with open(os.path.join(folder, "big.bin"), "wb") as f:
+            f.write(b"a" * 43)
+        original = cli.put_part
+        def interrupt(url, path, offset, length):
+            if offset == 8:
+                raise TimeoutError()
+            return original(url, path, offset, length)
+        with patch.object(cli, "put_part", interrupt):
+            self.assertEqual(self.run_cli("upload", folder, "ada/tiny")[0], 1)
+        self.assertFalse(Hub.commits)
+        store = os.path.join(self.tmp, "cfg", "upload-parts")
+        with open(os.path.join(store, os.listdir(store)[0])) as checkpoint:
+            self.assertEqual(set(json.load(checkpoint)), {"1", "2"})
+        self.assertEqual(self.run_cli("upload", folder, "ada/tiny")[0], 0)
+        self.assertEqual(len([p for method, p in Hub.log if method == "PUT"]), 11)
+        self.assertEqual(os.listdir(store), [])
+
+    def test_reservation_identity_and_expiry(self):
+        obj = dict(oid="a"*64, size=40)
+        url = self.origin + "/api/fw/v1/lfs/up_A/complete"
+        prev = cli.upload_checkpoint(obj, url + "?sig=one", 4)
+        self.assertEqual(prev, cli.upload_checkpoint(obj, url + "?sig=two", 4))
+        self.assertNotEqual(prev, cli.upload_checkpoint(obj, url.replace("up_A", "up_B"), 4))
+        self.assertNotEqual(prev, cli.upload_checkpoint(dict(obj, oid="b"*64), url, 4))
+        with self.assertRaises(ValueError):
+            cli.upload_checkpoint(obj, url.replace(self.origin, "https://other.example"), 4)
 
     def test_repo_status(self):
         cli.write_token(KEY)

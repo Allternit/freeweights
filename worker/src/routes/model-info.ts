@@ -6,12 +6,15 @@ import { err, gone, json, seg } from '../http';
 import { d1 } from '../pause';
 import type { Handler } from '../router';
 
-async function detail(env: Env, id: string): Promise<Response> {
+async function detail(env: Env, id: string, revision?: string): Promise<Response> {
   if (await isTakenDown(env, id)) return gone(id); // before the catalog lookup: stays 451 after the row is rebuilt away
   const r = ROWS.get(id);
   if (!r) return err(404, 'model_not_found', `No model ${id} in the catalog.`);
   const m = await getManifest(env, id);
-  const totals = await totalsFor(env, 'model', [id]);
+  if (revision && revision !== 'main' && (!m || !revOk(m, revision))) {
+    return err(404, 'revision_not_found', 'This revision is not pinned.');
+  }
+  const totals = await totalsFor(env, r.kind === 'dataset' ? 'dataset' : 'model', [id]);
   if (!m) { // link-only row: listed with its license and source link, no files served here
     return json({ ...summary(r, totals.get(id) ?? 0), sha: null, siblings: [], sources: [], upstream_url: r.upstream_url, catalog: r });
   }
@@ -56,5 +59,5 @@ async function tree(env: Env, id: string, rev: string): Promise<Response> {
 export const treeRoute: Handler = ({ env }, mt) => tree(env, `${seg(mt[1])}/${seg(mt[2])}`, seg(mt[3]));
 export const modelInfoRoute: Handler = ({ env }, mt) => {
   const did = `${seg(mt[1])}/${seg(mt[2])}`;
-  return d1(() => detail(env, did));
+  return d1(() => detail(env, did, mt[3] ? seg(mt[3]) : undefined));
 };

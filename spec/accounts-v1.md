@@ -193,13 +193,12 @@ namespace (`namespace_reserved`).
   when a scan finds a problem. `removed` after a takedown or deletion.
 - **Uploads** go from the client straight to R2 by presigned URL; bytes never pass through the Worker.
   New objects land in the quarantine bucket. After the scanner clears them they move to the public bucket
-  (public repos) or the private bucket (private repos). At launch only public model and dataset repos under
-  the caller's own handle can be created (section 11); private repos answer 402 `perk_required`.
+  (public repos) or the private bucket (private repos). Private creation is disabled by default. It requires a positive signed private storage allocation and an enabled Worker. Pass `private_repo=rp_ID` at preupload, LFS batch and commit. Private reservations include pending and held files across all personal private repos. The site and account caps also apply.
 - **R2 keys:** blobs at `repos/<repo id>/blobs/<sha256>` (the same key in quarantine and in the public
   bucket), commit trees at `repos/<repo id>/trees/<commit>.json`
   (same file shape as a manifest `files` list), community detail pages at
   `alt.freeweights.community/<namespace>/<name>/index.html` for models, `alt.freeweights.community/datasets/<namespace>/<name>/index.html` for datasets (and `apps/` for apps), so a model and a dataset with the same name keep separate pages. `datasets` and `apps` are reserved handles. The catalog sync never deletes these prefixes.
-- **Private reads:** an access check, then a 302 to a presigned URL valid for 5 minutes, with
+- **Private reads:** the owner uses GET on `/api/fw/v1/repos/{repo_id}/files` for the scanned head, then POST with its commit and path for a five-minute URL. Fetch separately without authorization headers. Both API responses use
   `Cache-Control: private, no-store`. Nothing private is put in the edge cache.
 - **Storage limits:** until perks are offered, the per-account cap is the operator's `user_cap_bytes`
   limit and the site cap `site_cap_bytes` (section 11.1). When perks are offered, the claim's storage perk
@@ -304,7 +303,7 @@ checks the credential and then answers 501 `not_implemented`.
 Any Allternit account with a handle can create a public model or dataset repo under its own handle and
 upload to it through the Hugging Face path (`HF_HUB_DISABLE_XET=1`), the `fw` CLI or the site. Every file
 is scanned before anyone can download it. Org namespaces, `app` repos, private repos, pull requests,
-discussions, likes, follows, collections and webhooks are not part of the launch: each answers a clear error
+discussions, collections and webhooks are not part of the launch: each answers a clear error
 (`forbidden`, `perk_required` or `not_implemented`), never a silent success.
 
 ### 11.1 Limits
@@ -362,7 +361,7 @@ The earliest call that can know answers, so a client fails before it sends bytes
 | `account_suspended` | 403 | every write of a suspended account |
 | `repo_limit` | 403 | repo create, at `repos_per_user` |
 | `rate_limited` | 429 + `Retry-After` | repo create (`repo_creates_per_day`), commit (`commits_per_hour`), report |
-| `perk_required` | 402 | repo create or settings asking for a private repo (perk `private_storage`) |
+| `perk_required` | 402 | private writes without access or conversion from public (perk `private_storage`) |
 | `too_many_files` | 400 | preupload and commit, over `files_per_commit` |
 | `file_type_not_allowed` | 400 | preupload: executables and archives, by extension or by the magic bytes in `sample` |
 | `file_too_large` | 413 at preupload; per-object 413 at the LFS batch | over `file_max_bytes` |
@@ -491,3 +490,17 @@ a lowered cap, a report and removal, a stopped scanner), and only then sets `upl
 This is v1. A change that breaks a client (a field removed or renamed, a route moved, a claim field
 changed) makes v2 and keeps v1 working until every client has moved. Adding a field, a perk name or a
 route is not a breaking change.
+
+### Deletion retries
+
+Accounts migration 0004 records new owner and account deletions in the same transaction as removal. A scanner poll can reclaim one due cleanup job two hours after removal. The worker checks the stable ID and removal reason before listing the quarantine and served prefixes. A new repository at the same name has a different ID. Retries continue until both prefixes are empty. Moderation takedowns are excluded.
+
+### Public relationships
+
+The user and organization overview, follower, member, following, likes and likers routes in the write API accept anonymous reads. Responses omit identity-provider IDs and organization roles. Repository counts exclude private, gated and unpublished repositories. Lists have a page size of 100 and a Link header with the next offset when more rows are available. Continue through empty pages if a takedown hides the remaining items on a page.
+
+Follow a user or organization with POST to `/api/fw/v1/follows` and a JSON body such as `{"target":{"type":"org","name":"example"}}`. DELETE uses the same body. GET returns the caller's combined list unless a user is specified. Use POST or DELETE on a model or dataset's `/like` route to change a public like. These account actions require an active profile and account-wide write access. A repository key cannot act for a person. Deleting a profile removes its likes and both directions of follows.
+
+### Guarding a repository change
+
+Owner clients check `supports_expected_repo_id` on GET `/api/fw/v1/repos` before submitting `expectedRepoId` to move or delete. The Worker rejects a different ID at lookup and guards the original name and identity again in the mutation batch. Old clients may omit the field. A successful deletion returns `deletedRepoId`. Verify the receipt before refreshing the owner list, which is limited to 200 entries. A missing list entry alone cannot confirm deletion.
